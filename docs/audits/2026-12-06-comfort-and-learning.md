@@ -84,6 +84,19 @@ to adapt rather than discarding all learning.
   from learning and labelled as waiting in the house card.
 - The generic continuous-runtime limit still needs to suit the length of a hot
   day. It is a manual-reset safety stop, not an energy-saving rest schedule.
+- HA 2026.11 logs temperature-API deprecations for both climate integrations.
+  The current APIs still work, but both need a compatibility migration before
+  HA 2027.11 removes them. This release retains the fork's older-HA support.
+- The existing HomeKit bridge references `climate.roommind_isaac_bedroom_override`
+  and fails to start because that entity is absent. The EKLabs fork uses a
+  different entity namespace. This is separate HA/HomeKit configuration debt;
+  it does not prevent the central cooler or RoomMind panel from operating.
+  HomeKit pairing/filter changes were not made as part of the cooling audit.
+
+Post-restart logs showed startup schedule-service fallback warnings, followed
+by normal control. Unrelated HA template, cloud DNS, MQTT discovery and HomeKit
+errors were also present; no new RoomMind/controller exception was found in the
+deployment check. These unrelated errors are not evidence of an ESP32 outage.
 
 Keep the 25°C target, 60% indoor humidity cap and upstairs boost as the comfort
 baseline. Prefer genuinely cooler outside air and stop unnecessary automatic fan
