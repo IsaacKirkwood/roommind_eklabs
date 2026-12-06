@@ -848,6 +848,7 @@ async def websocket_get_settings(
             vol.Optional("cooling_fan_min_speed", default=4): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
             vol.Optional("cooling_fan_max_speed", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
             vol.Optional("ventilation_fan_speed", default=4): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
+            vol.Optional("fan_ramp_step_minutes", default=3): vol.All(vol.Coerce(int), vol.Range(min=0, max=15)),
             vol.Optional("max_continuous_runtime_minutes", default=240): vol.All(
                 vol.Coerce(int), vol.Range(min=15, max=720)
             ),

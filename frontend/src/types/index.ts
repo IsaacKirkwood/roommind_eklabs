@@ -179,6 +179,7 @@ export interface WholeHousePlant {
   cooling_fan_min_speed: number;
   cooling_fan_max_speed: number;
   ventilation_fan_speed: number;
+  fan_ramp_step_minutes: number;
   max_continuous_runtime_minutes: number;
   hot_room_boost_enabled: boolean;
   hot_room_temperature_sensors: string[];
@@ -206,6 +207,7 @@ export interface WholeHousePlant {
   live?: {
     mode?: "off" | "cool" | "fan_only";
     requested_mode?: "off" | "cool" | "fan_only";
+    target_mode?: "off" | "cool" | "fan_only";
     command_pending?: boolean;
     feedback_live?: boolean;
     preparing?: boolean;
@@ -225,6 +227,10 @@ export interface WholeHousePlant {
     fresh_air_suitable?: boolean;
     fan_speed?: number | null;
     requested_fan_speed?: number | null;
+    target_fan_speed?: number;
+    fan_ramping?: boolean;
+    fan_stopping?: boolean;
+    fan_ramp_wait_seconds?: number | null;
     predicted_temperature?: number | null;
     operating_predicted_temperature?: number | null;
     operating_predicted_modes?: Array<"off" | "cool" | "fan_only">;

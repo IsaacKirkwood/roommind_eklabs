@@ -42,6 +42,7 @@ def _skip_plant_command_settle(monkeypatch):
 def _settings(**overrides) -> dict:
     plant = {
         "enabled": True,
+        "fan_ramp_step_minutes": 0,
         "entity_id": "climate.magiqtouch_zone_1",
         "cooling_target": 24.0,
         "temperature_sensors": ["sensor.living_temperature"],
@@ -80,6 +81,74 @@ def test_all_stale_house_sensors_do_not_fall_back_to_unrelated_rooms(hass, mock_
         "sensor.living_temperature", "27", last_reported=dt_util.utcnow() - timedelta(hours=1)
     )
     assert coordinator._read_whole_house_temperature({"room": {"current_temp": 25}}, _settings()) is None
+
+
+@pytest.mark.asyncio
+async def test_three_minute_ramp_uses_confirmed_steps_and_reports_final_target(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    clock = [0.0]
+    coordinator._fan_ramp_clock = lambda: clock[0]
+    coordinator.outdoor_temp_effective = 30
+    coordinator.outdoor_humidity = 40
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    states = {
+        "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
+        "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
+        "person.isaac": State("person.isaac", "home"),
+        "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
+    }
+    hass.states.get.side_effect = states.get
+    hass.services.async_call = AsyncMock()
+    settings = _settings(fan_ramp_step_minutes=3)
+    await coordinator._async_control_whole_house_plant({}, settings)
+    assert coordinator._whole_house_plant_live["requested_fan_speed"] == 4
+    assert coordinator._whole_house_plant_live["target_fan_speed"] == 8
+    states["climate.magiqtouch_zone_1"] = State("climate.magiqtouch_zone_1", "cool", {"fan_mode": "4"})
+    for now in (30, 179):
+        clock[0] = now
+        await coordinator._async_control_whole_house_plant({}, settings)
+    assert coordinator._whole_house_plant_live["requested_fan_speed"] == 4
+    clock[0] = 180
+    await coordinator._async_control_whole_house_plant({}, settings)
+    assert coordinator._whole_house_plant_live["requested_fan_speed"] == 5
+    fan_calls = [c.args[2]["fan_mode"] for c in hass.services.async_call.await_args_list if c.args[1] == "set_fan_mode"]
+    assert fan_calls == ["4", "5"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_taper_preserves_runtime_and_humidity_stop_is_immediate(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    clock = [0.0]
+    coordinator._fan_ramp_clock = lambda: clock[0]
+    coordinator.outdoor_temp_effective = 30
+    coordinator.outdoor_humidity = 40
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    states = {
+        "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "cool", {"fan_mode": "8"}),
+        "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
+        "person.isaac": State("person.isaac", "home"),
+        "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
+    }
+    hass.states.get.side_effect = states.get
+    hass.services.async_call = AsyncMock()
+    settings = _settings(fan_ramp_step_minutes=3, minimum_cooling_run_minutes=0)
+    await coordinator._async_control_whole_house_plant({}, settings)
+    since = coordinator._whole_house_plant_manager.state.mode_since
+    states["sensor.living_temperature"] = State("sensor.living_temperature", "25", {"unit_of_measurement": "°C"})
+    clock[0] = 180
+    await coordinator._async_control_whole_house_plant({}, settings)
+    live = coordinator._whole_house_plant_live
+    assert live["fan_stopping"] is True
+    assert live["target_mode"] == "off"
+    assert live["requested_mode"] == "cool" and live["requested_fan_speed"] == 7
+    assert coordinator._whole_house_plant_manager.state.mode_since == since
+    states["sensor.living_humidity"] = State("sensor.living_humidity", "75")
+    clock[0] = 181
+    await coordinator._async_control_whole_house_plant({}, settings)
+    assert coordinator._whole_house_plant_live["requested_mode"] == "off"
+    assert coordinator._whole_house_plant_live["fan_stopping"] is False
 
 
 def test_shared_house_average_prefers_canonical_settings(hass, mock_config_entry):

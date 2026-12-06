@@ -106,6 +106,7 @@ export class RsSettings extends LitElement {
     cooling_fan_min_speed: 4,
     cooling_fan_max_speed: 10,
     ventilation_fan_speed: 4,
+    fan_ramp_step_minutes: 3,
     max_continuous_runtime_minutes: 240,
     hot_room_boost_enabled: false,
     hot_room_temperature_sensors: [],

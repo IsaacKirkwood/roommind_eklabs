@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from math import isfinite
@@ -69,6 +70,7 @@ from .managers.compressor_group_manager import (
 )
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.ekf_training_manager import EkfTrainingManager
+from .managers.fan_ramp import FanRamp
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
 from .managers.learning_observation import observed_heating, observed_plant_mode, plant_feedback_is_live
 from .managers.mold_manager import MoldManager
@@ -208,6 +210,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._shared_heat_plans: list[dict[str, Any]] = []
         self._whole_house_plant_manager: WholeHousePlantManager | None = None
         self._whole_house_plant_entity = ""
+        self._whole_house_fan_ramp = FanRamp()
+        self._fan_ramp_clock = time.monotonic
         self._whole_house_plant_live: dict[str, Any] = {}
         self._whole_house_mpc_advice: WholeHouseMpcAdvice | None = None
         self._whole_house_fresh_air_effect = FreshAirEffect()
@@ -731,6 +735,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     )
                 self._whole_house_plant_manager.state.commanded_mode = PLANT_MODE_OFF
             self._whole_house_plant_live = {"configured": False, "mode": PLANT_MODE_OFF}
+            self._whole_house_fan_ramp.reset()
             return
 
         config = WholeHousePlantConfig(
@@ -775,6 +780,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         if self._whole_house_plant_manager is None or self._whole_house_plant_entity != entity_id:
             self._whole_house_plant_manager = WholeHousePlantManager(config)
+            self._whole_house_fan_ramp.reset()
             self._whole_house_plant_entity = entity_id
         else:
             self._whole_house_plant_manager.config = config
@@ -838,6 +844,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         age = max(0.0, time.time() - plant_state.last_updated.timestamp()) if plant_state is not None else float("inf")
         heating_active = any(bool(plan.get("active")) for plan in self._shared_heat_plans)
         forecast_high, forecast_peak_hours = self._remaining_daily_forecast_peak(self._weather_manager.forecast)
+        previous_mode = self._whole_house_plant_manager.state.commanded_mode
+        previous_since = self._whole_house_plant_manager.state.mode_since
+        previous_fan = self._whole_house_plant_manager.state.commanded_fan_speed
         plan = self._whole_house_plant_manager.evaluate(
             indoor_temperature=indoor_temperature,
             indoor_humidity=indoor_humidity,
@@ -879,12 +888,52 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         live_reason = plan.reason
         feedback_live = plant_feedback_is_live(plant_state)
         preparing = bool(plant_state and plant_state.attributes.get("controller_preparing") is True)
+        target_mode = plan.mode
+        ramp = self._whole_house_fan_ramp.evaluate(
+            target_mode=plan.mode,
+            target_speed=plan.fan_speed,
+            previous_mode=previous_mode,
+            reported_mode=reported_mode,
+            reported_speed=reported_fan_speed,
+            feedback_live=feedback_live and not preparing,
+            minimum_speed=config.cooling_fan_min_speed
+            if previous_mode == "cool" or plan.mode == "cool"
+            else config.ventilation_fan_speed,
+            step_minutes=int(raw.get("fan_ramp_step_minutes", 3)),
+            allow_shutdown_taper=bool(
+                plan.mode == PLANT_MODE_OFF
+                and plan.reason == "cooling target satisfied"
+                and not plan.fault
+                and previous_mode == "cool"
+                and plan.cooling_allowed
+                and indoor_temperature is not None
+                and indoor_temperature > config.cooling_target - config.hot_room_boost_house_floor_delta
+            ),
+            now=self._fan_ramp_clock(),
+        )
+        if ramp.stopping:
+            self._whole_house_plant_manager.state.commanded_mode = ramp.mode
+            self._whole_house_plant_manager.state.mode_since = previous_since
+            self._whole_house_plant_manager.state.commanded_fan_speed = previous_fan
+        plan = replace(
+            plan,
+            mode=ramp.mode,
+            fan_speed=ramp.speed,
+            transition=ramp.mode != previous_mode,
+            fan_speed_changed=ramp.speed is not None
+            and ramp.speed != self._whole_house_plant_manager.state.commanded_fan_speed,
+        )
+        command_pending = feedback_available and actual_mode != plan.mode
         if command_pending and not plan.fault:
             live_reason = f"{plan.reason}; waiting for controller ({actual_mode.replace('_', ' ')})"
         elif not feedback_live and not plan.fault:
             live_reason = f"{plan.reason}; controller feedback pending"
         elif preparing:
             live_reason = f"{plan.reason}; preparing cooling"
+        if ramp.ramping:
+            live_reason += f"; fan ramp {ramp.speed} → {'off' if ramp.stopping else ramp.target}"
+            if ramp.waiting:
+                live_reason += "; waiting for fan confirmation"
 
         operating_forecast = (
             predict_whole_house_operation(
@@ -912,7 +961,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 q_solar=self._current_q_solar,
                 hot_room_temperature=hot_room_temperature,
             )
-            if not command_pending and feedback_live and not preparing and not plan.fault
+            if not command_pending and feedback_live and not preparing and not ramp.ramping and not plan.fault
             else None
         )
 
@@ -921,6 +970,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "entity_id": entity_id,
             "mode": actual_mode,
             "requested_mode": plan.mode,
+            "target_mode": target_mode,
             "command_pending": command_pending,
             "feedback_live": feedback_live,
             "preparing": preparing,
@@ -941,6 +991,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "forecast_peak_hours_away": forecast_peak_hours,
             "fan_speed": reported_fan_speed,
             "requested_fan_speed": plan.fan_speed,
+            "target_fan_speed": ramp.target,
+            "fan_ramping": ramp.ramping,
+            "fan_stopping": ramp.stopping,
+            "fan_ramp_wait_seconds": ramp.next_step_seconds,
             "home_occupied": home_occupied,
             "occupied": occupied,
             "predicted_temperature": (
@@ -969,7 +1023,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         fan_command_needed = plan.fan_speed is not None and (
             plan.fan_speed_changed
             or (
-                feedback_available
+                feedback_live
                 and actual_mode == plan.mode
                 and reported_fan_speed is not None
                 and reported_fan_speed != plan.fan_speed
@@ -1004,6 +1058,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
                 fan_command_sent = True
                 self._whole_house_plant_manager.confirm_fan_speed(plan.fan_speed)
+                self._whole_house_fan_ramp.command_accepted(plan.fan_speed, self._fan_ramp_clock())
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Whole-house plant fan command failed for '%s'", entity_id)
         if fan_command_sent and plan.mode != PLANT_MODE_OFF:

@@ -70,7 +70,7 @@ var RoomMindHouseStatusCard=(function(e){Object.defineProperty(e,Symbol.toString
             <div class="outlook-icon"><ha-icon icon="mdi:chart-line"></ha-icon></div>
             <div>
               <div class="outlook-title">What the model predicts</div>
-              ${typeof a==`number`?F`<div class="outlook-value">With RoomMind running: about <strong>${X(a)}${`°C`}</strong> in 30 minutes.</div>`:F`<div class="outlook-value">RoomMind is still learning the cooling effect, or waiting for the controller.</div>`}
+              ${typeof a==`number`?F`<div class="outlook-value">With RoomMind running: about <strong>${X(a)}${`°C`}</strong> in 30 minutes.</div>`:t?.fan_ramping?F`<div class="outlook-value">The fan is ramping ${t.fan_stopping?`down to off`:`toward level ${t.target_fan_speed}`}. The estimate resumes when its speed settles.</div>`:F`<div class="outlook-value">RoomMind is still learning the cooling effect, or waiting for the controller.</div>`}
               <div class="outlook-note">Follows planned fresh-air, evaporative cooling and demand-based stops using ${t?.operating_forecast_weather_used?`the hourly outdoor forecast`:`current outdoor conditions`}. Actual temperature may differ.</div>
             </div>
           </div>

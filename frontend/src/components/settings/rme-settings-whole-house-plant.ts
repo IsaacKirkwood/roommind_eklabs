@@ -188,6 +188,7 @@ export class RmeSettingsWholeHousePlant extends LitElement {
             ${this._number("Cooling minimum fan speed", "cooling_fan_min_speed", "/ 10", 1, 10, 1, "Lowest fan level for a small evaporative cooling demand.")}
             ${this._number("Cooling maximum fan speed", "cooling_fan_max_speed", "/ 10", 1, 10, 1, "Highest fan level used as cooling demand grows.")}
             ${this._number("Fresh-air minimum fan speed", "ventilation_fan_speed", "/ 10", 1, 10, 1, "Base speed for fresh-air requests. When outdoor air is cooler than indoors, fan-only cooling can rise toward the cooling maximum as the temperature gap grows.")}
+            ${this._number("Fan step interval", "fan_ramp_step_minutes", "min", 0, 15, 1, "Change one fan level per interval. Default 3 minutes; allow at least 1 minute after live confirmation. A slow or offline board pauses the ramp. Start at the configured minimum and taper normal cooling shutdown when conditions allow. Off and safety stops are immediate. Set 0 for immediate speed changes.")}
             ${this._number("Maximum continuous run", "max_continuous_runtime_minutes", "min", 15, 720, 15, "Safety limit, separate from normal cooling cycles. When reached, cooling stays stopped until you select Off, then Auto, Cool or Fresh again. Set this long enough for a hot day.")}
           </div>
         `,

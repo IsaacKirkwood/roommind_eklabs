@@ -108,6 +108,7 @@ In **RoomMind > Settings > Whole-house cooler**, select **Auto** to let RoomMind
 | Minimum wet-bulb advantage | 2°C | Requires estimated outdoor wet-bulb temperature to be at least 2°C below indoor temperature. |
 | Forecast pre-cooling | On; 32°C peak within 6 hours | May use evaporative cooling before 28°C on a forecast hot day when outdoor air is no more than 0.5°C cooler than indoors and the house is at least 24.5°C. Current humidity and wet-bulb limits still apply. |
 | Minimum evaporative run | 20 minutes | Reduces short cycling; humidity and other safety gates can stop cooling earlier. No scheduled evaporative run cap or rest period. |
+| Fan step interval | 3 minutes | Start at the configured minimum, then change one level per interval toward demand. Level 4 to 10 takes about 18 minutes. |
 | Upstairs hot-room boost | On for selected upstairs sensors | A selected room more than 1.5°C above target requests extra cooling; boost ends at 0.5°C above target. |
 | Boost fan / house floor | At least 7/10, capped by cooling maximum / 1°C below target | Fan demand follows the hottest selected room; boost stops if the house average falls below 24°C for a 25°C target. |
 | Hot-room reading freshness | 15 minutes | Uses the last sensor report, including unchanged reported values; ignores unavailable or older readings. |
@@ -119,6 +120,25 @@ The optional boost is configured under **Upstairs hot-room boost**. Choose tempe
 
 The old `maximum_cooling_run_minutes` and `cooling_rest_minutes` settings are retired and removed during load/save, including from older clients. Indoor humidity stops water cooling at 60% in this installation and must fall to 55% before restarting **after that limit was reached**. Ordinary starts below 60% do not need the extra restart margin. Missing indoor humidity blocks water cooling. The separate generic maximum-runtime protection is retained; reaching it latches a fault until Off is selected, followed by the desired mode, rather than repeatedly stopping and restarting.
 
+### Gradual fan changes (v0.8.31)
+
+**Fan step interval** defaults to three minutes under **Run times & fan speed**.
+Fan demand and the next commanded level are separate: a new run starts at the
+configured minimum and climbs one level at a time. Downward changes use the same
+pace. A new step needs live confirmation of the previous one, at least three
+minutes since it was sent, and at least one minute after confirmation. Slow or
+offline feedback pauses the ramp; missed polls never produce a catch-up burst.
+
+When ordinary cooling demand ends, the fan can taper down to its configured
+minimum and then switch off, taking roughly twenty minutes from a high level.
+This taper keeps the existing cooling mode, so it ends immediately if humidity,
+temperature floor, weather suitability or another safety gate requires a stop.
+Manual **Off**, heating/presence interlocks and runtime faults also stop
+immediately. Existing operation is adopted after an HA restart rather than
+forcing a running fan back to minimum. The interval is configurable; zero
+disables gradual changes. Live status shows the ramp's target and next step;
+the operating temperature estimate pauses while the fan is changing.
+
 ### Comfort, learning and efficiency audit (v0.8.30)
 
 See the [2026-12-06 audit](docs/audits/2026-12-06-comfort-and-learning.md) for findings, regression coverage and remaining limits. Learning now uses measured elapsed time and time-averaged inputs, skips cached/pending/preparing controller states, and rebases after unobserved intervals or house-sensor changes without resetting learned parameters. Individual room models pause while the unmodelled central air system is operating. Use [Magiqtouch integration v1.1.9 or later](https://github.com/IsaacKirkwood/magiqtouch-modbus-esp32-ha-EKLabs/releases/latest) for physical preparation and cooling feedback.
@@ -129,10 +149,10 @@ MPC's energy preference penalises relative actuator effort. Learned thermal rate
 
 RoomMind includes a read-only dashboard card for household members who want to see what the whole-house cooler is doing without changing its settings. The full layout shows the indoor temperature, cooling target, outdoor temperature, fan speed, humidity, current mode, why that mode was chosen, the highest remaining forecast temperature today, and a 30-minute model estimate.
 
-Install [RoomMind v0.8.30 or later](https://github.com/IsaacKirkwood/roommind_eklabs/releases/latest) and restart Home Assistant. In **Settings → Dashboards → Resources**, add the following URL as a **JavaScript module**. If you already added the card, **edit the existing resource URL** to this one so your dashboard loads the latest status labels:
+Install [RoomMind v0.8.31 or later](https://github.com/IsaacKirkwood/roommind_eklabs/releases/latest) and restart Home Assistant. In **Settings → Dashboards → Resources**, add the following URL as a **JavaScript module**. If you already added the card, **edit the existing resource URL** to this one so your dashboard loads the latest status labels:
 
 ```text
-/roommind_eklabs/roommind-house-status-card.js?v=0.8.30
+/roommind_eklabs/roommind-house-status-card.js?v=0.8.31
 ```
 
 Add a **Manual** card to any dashboard for the full layout:

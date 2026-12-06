@@ -242,7 +242,9 @@ export class RoomMindHouseStatusCard extends LitElement {
               <div class="outlook-title">What the model predicts</div>
               ${typeof predicted === "number"
                 ? html`<div class="outlook-value">With RoomMind running: about <strong>${temperature(predicted)}${unit}</strong> in 30 minutes.</div>`
-                : html`<div class="outlook-value">RoomMind is still learning the cooling effect, or waiting for the controller.</div>`}
+                : live?.fan_ramping
+                  ? html`<div class="outlook-value">The fan is ramping ${live.fan_stopping ? "down to off" : `toward level ${live.target_fan_speed}`}. The estimate resumes when its speed settles.</div>`
+                  : html`<div class="outlook-value">RoomMind is still learning the cooling effect, or waiting for the controller.</div>`}
               <div class="outlook-note">Follows planned fresh-air, evaporative cooling and demand-based stops using ${live?.operating_forecast_weather_used ? "the hourly outdoor forecast" : "current outdoor conditions"}. Actual temperature may differ.</div>
             </div>
           </div>
