@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 
 from ..control.thermal_model import RoomModelManager
 
@@ -31,6 +32,8 @@ def get_whole_house_mpc_advice(
     models: RoomModelManager,
     current_temperature: float | None,
     outdoor_temperature: float | None,
+    *,
+    q_solar: float = 0.0,
 ) -> WholeHouseMpcAdvice:
     """Return mode-specific readiness and a bounded 30-minute idle forecast."""
     n_idle, n_heating, n_cooling = models.get_mode_counts(WHOLE_HOUSE_MODEL_ID)
@@ -38,6 +41,26 @@ def get_whole_house_mpc_advice(
     if current_temperature is None or outdoor_temperature is None:
         return WholeHouseMpcAdvice(None, False, False, confidence, n_idle, n_heating, n_cooling)
 
+    try:
+        return _predict_advice(
+            models, current_temperature, outdoor_temperature, q_solar, confidence, n_idle, n_heating, n_cooling
+        )
+    except (ArithmeticError, ValueError, RuntimeError):
+        # A broken model must fall back to temperature control, never stop the
+        # coordinator and prevent unrelated rooms from being controlled.
+        return WholeHouseMpcAdvice(None, False, False, confidence, n_idle, n_heating, n_cooling)
+
+
+def _predict_advice(
+    models: RoomModelManager,
+    current_temperature: float,
+    outdoor_temperature: float,
+    q_solar: float,
+    confidence: float,
+    n_idle: int,
+    n_heating: int,
+    n_cooling: int,
+) -> WholeHouseMpcAdvice:
     model = models.get_model(WHOLE_HOUSE_MODEL_ID)
     idle_std = models.get_prediction_std(
         WHOLE_HOUSE_MODEL_ID,
@@ -45,8 +68,11 @@ def get_whole_house_mpc_advice(
         current_temperature,
         outdoor_temperature,
         READINESS_MINUTES,
+        q_solar=q_solar,
     )
-    predicted = model.predict(current_temperature, outdoor_temperature, 0.0, FORECAST_MINUTES)
+    predicted = model.predict(current_temperature, outdoor_temperature, 0.0, FORECAST_MINUTES, q_solar=q_solar)
+    if not isfinite(predicted):
+        raise ValueError("Nonfinite house-model prediction")
     predicted = max(current_temperature - 3.0, min(current_temperature + 3.0, predicted))
     idle_ready = n_idle >= MIN_IDLE_UPDATES and idle_std < MPC_MAX_PREDICTION_STD
     heat_std = models.get_prediction_std(
@@ -55,6 +81,7 @@ def get_whole_house_mpc_advice(
         current_temperature,
         outdoor_temperature,
         READINESS_MINUTES,
+        q_solar=q_solar,
     )
     cool_std = models.get_prediction_std(
         WHOLE_HOUSE_MODEL_ID,
@@ -62,6 +89,7 @@ def get_whole_house_mpc_advice(
         current_temperature,
         outdoor_temperature,
         READINESS_MINUTES,
+        q_solar=q_solar,
     )
     return WholeHouseMpcAdvice(
         predicted_temperature=predicted,

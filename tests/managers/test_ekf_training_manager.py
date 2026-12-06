@@ -111,6 +111,33 @@ class TestProcess:
         dt_minutes=0.5,
     )
 
+    def test_actual_elapsed_time_and_long_gap_rebase(self, mgr, model_manager):
+        args = dict(self.COMMON, ekf_mode="idle", ekf_pf=0, window_open=False, raw_open=False)
+        mgr.process("room", **args, timestamp=1000)
+        model_manager.rebase_temperature.assert_called_once_with("room", 20)
+        mgr.process("room", **args, timestamp=1090)
+        assert mgr._accumulated_dt["room"] == 1.5
+        mgr.process("room", **args, timestamp=1500)
+        assert "room" not in mgr._accumulated_dt
+        model_manager.update.assert_not_called()
+
+    def test_unknown_interval_does_not_flush_contaminated_measurement(self, mgr, model_manager):
+        args = dict(self.COMMON, ekf_pf=0, window_open=False, raw_open=False)
+        mgr.process("room", **args, ekf_mode="idle", timestamp=1000)
+        mgr.process("room", **args, ekf_mode="idle", timestamp=1030)
+        mgr.process("room", **args, ekf_mode=None, timestamp=1060)
+        model_manager.update.assert_not_called()
+        assert "room" not in mgr._accumulated_dt
+
+    def test_batch_time_averages_solar_and_outdoor_inputs(self, mgr, model_manager):
+        args = dict(self.COMMON, ekf_mode="idle", ekf_pf=0, window_open=False, raw_open=False)
+        mgr.process("room", **{**args, "dt_minutes": 0.5, "q_solar": 0, "T_outdoor": 10})
+        mgr.process("room", **{**args, "dt_minutes": 1.5, "q_solar": 1, "T_outdoor": 30})
+        mgr.flush("room", 20, 30, True, False, 1)
+        call = model_manager.update.call_args
+        assert call.args[2] == pytest.approx(25)
+        assert call.kwargs["q_solar"] == pytest.approx(0.75)
+
     def test_window_open_flushes_and_calls_update_window(self, mgr, model_manager):
         """Window open should flush + call update_window_open with learn_k_window=True."""
         mgr._accumulated_dt["r1"] = 3.0

@@ -540,6 +540,14 @@ class ThermalEKF:
             modes.add("cooling")
         self._applicable_modes = modes
 
+    def rebase_temperature(self, temperature: float) -> None:
+        """Resume after an unobserved interval without learning its disturbances."""
+        self._x[0] = temperature
+        self._initialized = True
+        self._P[0][0] = self._R
+        for index in range(1, self._N):
+            self._P[0][index] = self._P[index][0] = 0.0
+
     def update(
         self,
         T_measured: float,
@@ -1039,6 +1047,10 @@ class RoomModelManager:
         if area_id not in self._estimators:
             self._estimators[area_id] = ThermalEKF()
         return self._estimators[area_id]
+
+    def rebase_temperature(self, area_id: str, temperature: float) -> None:
+        """Keep learned parameters while resuming from the measured temperature."""
+        self.get_estimator(area_id).rebase_temperature(temperature)
 
     def update(
         self,

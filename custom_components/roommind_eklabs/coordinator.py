@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from math import isfinite
 from typing import Any
@@ -70,6 +70,7 @@ from .managers.compressor_group_manager import (
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.ekf_training_manager import EkfTrainingManager
 from .managers.heat_source_orchestrator import HeatSourcePlan, evaluate_heat_sources
+from .managers.learning_observation import observed_heating, observed_plant_mode, plant_feedback_is_live
 from .managers.mold_manager import MoldManager
 from .managers.residual_heat_tracker import ResidualHeatTracker
 from .managers.shared_heat_source_manager import RoomHeatDemand, SharedHeatSourceManager
@@ -210,6 +211,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._whole_house_plant_live: dict[str, Any] = {}
         self._whole_house_mpc_advice: WholeHouseMpcAdvice | None = None
         self._whole_house_fresh_air_effect = FreshAirEffect()
+        self._house_sensor_signature: tuple = ()
+        self._house_learning_signature: tuple | None = None
+        self._learning_clock = time.monotonic
+        self._learning_timestamp: float | None = None
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
         # Min-run enforcement: timestamp when current non-idle mode started
@@ -251,6 +256,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         4. Applies climate control commands
         5. Returns state dict consumed by sensor entities
         """
+        self._learning_timestamp = self._learning_clock()
         store = self.hass.data[DOMAIN]["store"]
         rooms = store.get_rooms()
 
@@ -367,7 +373,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             if plant_mode == "cool"
                             else 0.0
                         )
-                        raw = model.predict(current, self.outdoor_temp_effective, q, 3.0)
+                        if plant_mode == "cool":
+                            q *= (plant.get("fan_speed") or 10) / 10.0
+                        raw = model.predict(current, self.outdoor_temp_effective, q, 3.0, q_solar=self._current_q_solar)
                         self._pending_predictions[WHOLE_HOUSE_MODEL_ID] = round(
                             max(current - MAX_PREDICTION_DELTA, min(current + MAX_PREDICTION_DELTA, raw)), 2
                         )
@@ -513,19 +521,32 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         """Return the corrected average used by the central plant and its model."""
         raw = self._whole_house_average_settings(settings)
         temperatures: list[float] = []
+        signature: list[tuple[str, float]] = []
         offsets = raw.get("temperature_offsets", {})
         for sensor_id in raw.get("temperature_sensors", []):
+            state = self.hass.states.get(sensor_id)
+            if (
+                state is not None
+                and isinstance(state.last_reported, datetime)
+                and (dt_util.utcnow() - state.last_reported).total_seconds() > 15 * 60
+            ):
+                continue
             value = read_sensor_value(self.hass, sensor_id, "whole_house_plant", "temperature")
             if value is not None:
                 temperatures.append(
                     ha_temp_to_celsius(self.hass, value, entity_id=sensor_id) + float(offsets.get(sensor_id, 0.0))
                 )
-        if not temperatures:
+                signature.append((sensor_id, float(offsets.get(sensor_id, 0.0))))
+        if not temperatures and not raw.get("temperature_sensors"):
             temperatures = [
                 state["current_temp"]
                 for state in room_states.values()
-                if isinstance(state.get("current_temp"), (int, float))
+                if isinstance(state.get("current_temp"), (int, float)) and isfinite(state["current_temp"])
             ]
+            signature = [
+                (area_id, 0.0) for area_id, state in room_states.items() if state.get("current_temp") is not None
+            ]
+        self._house_sensor_signature = tuple(signature)
         return sum(temperatures) / len(temperatures) if temperatures else None
 
     @staticmethod
@@ -559,7 +580,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         raw = settings.get("whole_house_plant") or {}
         if not raw.get("mpc_enabled", True):
             self._ekf_training.clear(WHOLE_HOUSE_MODEL_ID)
-            existing = get_whole_house_mpc_advice(self._model_manager, temperature, self.outdoor_temp_effective)
+            existing = get_whole_house_mpc_advice(
+                self._model_manager, temperature, self.outdoor_temp_effective, q_solar=self._current_q_solar
+            )
             self._whole_house_mpc_advice = WholeHouseMpcAdvice(
                 existing.predicted_temperature,
                 False,
@@ -576,20 +599,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if temperature is None or self.outdoor_temp_effective is None or not central_plant_configured:
             self._ekf_training.clear(WHOLE_HOUSE_MODEL_ID)
             self._whole_house_mpc_advice = get_whole_house_mpc_advice(
-                self._model_manager, temperature, self.outdoor_temp_effective
+                self._model_manager, temperature, self.outdoor_temp_effective, q_solar=self._current_q_solar
             )
             return
 
-        heating_active = any(bool(plan.get("active")) for plan in self._shared_heat_plans)
-        if not heating_active:
-            heating_active = any(
-                (state := self.hass.states.get(str(source.get("entity_id", "")))) is not None
-                and state.state in {"on", "heat", "heating"}
-                for source in settings.get("shared_heat_sources", [])
-            )
+        heating_observations = [
+            observed_heating(self.hass.states.get(str(source.get("entity_id", ""))))
+            for source in settings.get("shared_heat_sources", [])
+        ]
+        heating_active = any(value is True for value in heating_observations)
         entity_id = str(raw.get("entity_id", ""))
         plant_state = self.hass.states.get(entity_id) if entity_id else None
-        plant_mode = plant_state.state if plant_state is not None else PLANT_MODE_OFF
+        plant_mode = observed_plant_mode(plant_state) if raw.get("enabled", False) else PLANT_MODE_OFF
+        observations_valid = plant_mode is not None and None not in heating_observations
+        signature_changed = self._house_learning_signature != self._house_sensor_signature
+        self._house_learning_signature = self._house_sensor_signature
         try:
             observed_fan_speed = int(plant_state.attributes.get("fan_mode")) if plant_state else None
         except (TypeError, ValueError):
@@ -601,13 +625,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             fan_speed=observed_fan_speed,
             mode=(
                 plant_mode
-                if not heating_active and self._model_manager.get_mode_counts(WHOLE_HOUSE_MODEL_ID)[0] >= 60
+                if observations_valid
+                and not signature_changed
+                and not heating_active
+                and self._model_manager.get_mode_counts(WHOLE_HOUSE_MODEL_ID)[0] >= 60
                 else PLANT_MODE_OFF
             ),
             model=self._model_manager.get_model(WHOLE_HOUSE_MODEL_ID),
             q_solar=self._current_q_solar,
         )
-        if heating_active and plant_mode == "cool":
+        if not observations_valid or signature_changed or (heating_active and plant_mode == "cool"):
             training_mode = None
             power_fraction = 0.0
         elif heating_active:
@@ -627,23 +654,27 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             training_mode = None
             power_fraction = 0.0
 
-        self._ekf_training.process(
-            area_id=WHOLE_HOUSE_MODEL_ID,
-            current_temp=temperature,
-            T_outdoor=self.outdoor_temp_effective,
-            ekf_mode=training_mode,
-            ekf_pf=power_fraction,
-            window_open=False,
-            raw_open=False,
-            q_residual=0.0,
-            shading_factor=1.0,
-            q_solar=self._current_q_solar,
-            can_heat=True,
-            can_cool=True,
-            dt_minutes=UPDATE_INTERVAL / 60.0,
-        )
+        if training_mode is None:
+            self._ekf_training.pause(WHOLE_HOUSE_MODEL_ID, temperature)
+        else:
+            self._ekf_training.process(
+                area_id=WHOLE_HOUSE_MODEL_ID,
+                current_temp=temperature,
+                T_outdoor=self.outdoor_temp_effective,
+                ekf_mode=training_mode,
+                ekf_pf=power_fraction,
+                window_open=False,
+                raw_open=False,
+                q_residual=0.0,
+                shading_factor=1.0,
+                q_solar=self._current_q_solar,
+                can_heat=True,
+                can_cool=True,
+                dt_minutes=UPDATE_INTERVAL / 60.0,
+                timestamp=self._learning_timestamp,
+            )
         self._whole_house_mpc_advice = get_whole_house_mpc_advice(
-            self._model_manager, temperature, self.outdoor_temp_effective
+            self._model_manager, temperature, self.outdoor_temp_effective, q_solar=self._current_q_solar
         )
 
     @staticmethod
@@ -754,7 +785,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         humidity_values: list[float] = []
         humidity_offsets = average.get("humidity_offsets", {})
         for humidity_entity_id in average.get("humidity_sensors", []):
-            value = read_sensor_value(self.hass, humidity_entity_id, "whole_house_plant", "humidity")
+            value = read_sensor_value(
+                self.hass, humidity_entity_id, "whole_house_plant", "humidity", max_age_seconds=15 * 60
+            )
             if value is not None:
                 humidity_values.append(
                     min(100.0, max(0.0, value + float(humidity_offsets.get(humidity_entity_id, 0.0))))
@@ -795,10 +828,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "whole_house_plant",
                 "outdoor air quality",
             )
-            if outdoor_aqi is not None:
-                outdoor_air_safe = outdoor_air_safe and outdoor_aqi <= float(
-                    raw.get("outdoor_air_quality_max_aqi", 100.0)
-                )
+            outdoor_air_safe = (
+                outdoor_air_safe
+                and outdoor_aqi is not None
+                and outdoor_aqi <= float(raw.get("outdoor_air_quality_max_aqi", 100.0))
+            )
         plant_state = self.hass.states.get(entity_id)
         feedback_available = plant_state is not None and plant_state.state not in {"unavailable", "unknown"}
         age = max(0.0, time.time() - plant_state.last_updated.timestamp()) if plant_state is not None else float("inf")
@@ -818,6 +852,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             reported_mode=plant_state.state if plant_state is not None else None,
             feedback_available=feedback_available,
             feedback_age_seconds=age,
+            feedback_pending=bool(
+                plant_state is not None
+                and (
+                    plant_state.attributes.get("pending_commands")
+                    or plant_state.attributes.get("controller_connection") == "reconnecting"
+                )
+            ),
             predicted_temperature=(
                 self._whole_house_mpc_advice.predicted_temperature if self._whole_house_mpc_advice is not None else None
             ),
@@ -836,8 +877,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             except (TypeError, ValueError):
                 pass
         live_reason = plan.reason
+        feedback_live = plant_feedback_is_live(plant_state)
+        preparing = bool(plant_state and plant_state.attributes.get("controller_preparing") is True)
         if command_pending and not plan.fault:
             live_reason = f"{plan.reason}; waiting for controller ({actual_mode.replace('_', ' ')})"
+        elif not feedback_live and not plan.fault:
+            live_reason = f"{plan.reason}; controller feedback pending"
+        elif preparing:
+            live_reason = f"{plan.reason}; preparing cooling"
 
         operating_forecast = (
             predict_whole_house_operation(
@@ -865,7 +912,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 q_solar=self._current_q_solar,
                 hot_room_temperature=hot_room_temperature,
             )
-            if not command_pending and feedback_available and not plan.fault
+            if not command_pending and feedback_live and not preparing and not plan.fault
             else None
         )
 
@@ -875,6 +922,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "mode": actual_mode,
             "requested_mode": plan.mode,
             "command_pending": command_pending,
+            "feedback_live": feedback_live,
+            "preparing": preparing,
             "reason": live_reason,
             "fault": plan.fault,
             "cooling_allowed": plan.cooling_allowed,
@@ -999,9 +1048,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         for source_id in self._shared_heat_manager.get_configs():
             config = self._shared_heat_manager.get_configs()[source_id]
             source_temperatures: list[float] = []
-            temperature_sensors = average.get("temperature_sensors", [])
+            temperature_sensors = average.get("temperature_sensors") or config.temperature_sensors
             if temperature_sensors:
-                offsets = average.get("temperature_offsets", {})
+                offsets = (
+                    average.get("temperature_offsets", {})
+                    if average.get("temperature_sensors")
+                    else (config.temperature_offsets or {})
+                )
                 for entity_id in temperature_sensors:
                     raw_value = read_sensor_value(self.hass, entity_id, "whole_house", "temperature")
                     if raw_value is None:
@@ -1229,7 +1282,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 temp_attr = ws.attributes.get("temperature")
                 if isinstance(temp_attr, (int, float)) and not isinstance(temp_attr, bool):
                     converted = ha_temp_to_celsius(self.hass, float(temp_attr), entity_id=weather_eid)
-                    if converted is not None:
+                    if converted is not None and isfinite(converted):
                         return converted, "weather"
 
         return None, "none"
@@ -1980,8 +2033,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # cooling, so training that window as idle would drift alpha (spec 9.3).
         learning_disabled = settings.get("learning_disabled_rooms", [])
         learning_active = area_id not in learning_disabled
+        plant_config = settings.get("whole_house_plant") or {}
+        central_state = self.hass.states.get(plant_config.get("entity_id", "")) if plant_config.get("enabled") else None
+        central_air_unmodelled = (
+            bool(plant_config.get("enabled")) and observed_plant_mode(central_state) != PLANT_MODE_OFF
+        )
+        shared_heat_observations = [
+            observed_heating(self.hass.states.get(source.get("entity_id", "")))
+            for source in settings.get("shared_heat_sources", [])
+            if area_id in source.get("rooms", []) or not source.get("rooms")
+        ]
+        if shared_heat_observations:
+            q_shared_heat = float(any(value is True for value in shared_heat_observations))
         if (
             learning_active
+            and not central_air_unmodelled
+            and None not in shared_heat_observations
             and not coil_dry_skip_training
             and current_temp_raw is not None
             and self.outdoor_temp_effective is not None
@@ -2007,9 +2074,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 dt_minutes=UPDATE_INTERVAL / 60.0,
                 q_occupancy=q_occupancy,
                 q_shared_heat=q_shared_heat,
+                timestamp=self._learning_timestamp,
             )
         else:
-            self._ekf_training.clear(area_id)
+            self._ekf_training.pause(area_id, current_temp_raw)
 
         # Update mode-start tracking for min-run enforcement in the next cycle
         _prev_mode = self._previous_modes.get(area_id, MODE_IDLE)

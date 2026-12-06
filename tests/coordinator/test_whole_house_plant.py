@@ -46,11 +46,40 @@ def _settings(**overrides) -> dict:
         "cooling_target": 24.0,
         "temperature_sensors": ["sensor.living_temperature"],
         "temperature_offsets": {"sensor.living_temperature": -1.0},
+        "indoor_humidity_sensor": "sensor.living_humidity",
         "home_presence_entities": ["person.isaac"],
         "occupancy_entities": ["binary_sensor.downstairs_presence"],
     }
     plant.update(overrides)
     return {"whole_house_plant": plant}
+
+
+def test_house_sensor_change_rebases_instead_of_learning_a_fake_jump(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    coordinator.outdoor_temp_effective = 32
+    settings = _settings()
+    states = {
+        "sensor.living_temperature": State("sensor.living_temperature", "27", {"unit_of_measurement": "°C"}),
+        "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
+    }
+    hass.states.get = states.get
+    for _ in range(2):
+        temp = coordinator._read_whole_house_temperature({}, settings)
+        coordinator._update_whole_house_model(temp, settings)
+    coordinator._ekf_training._accumulated_dt["__whole_house_plant__"] = 1
+    settings["whole_house_plant"]["temperature_offsets"]["sensor.living_temperature"] = -3
+    temp = coordinator._read_whole_house_temperature({}, settings)
+    coordinator._update_whole_house_model(temp, settings)
+    assert "__whole_house_plant__" not in coordinator._ekf_training._accumulated_dt
+    assert coordinator._model_manager.get_n_observations("__whole_house_plant__") == 0
+
+
+def test_all_stale_house_sensors_do_not_fall_back_to_unrelated_rooms(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    hass.states.get.return_value = State(
+        "sensor.living_temperature", "27", last_reported=dt_util.utcnow() - timedelta(hours=1)
+    )
+    assert coordinator._read_whole_house_temperature({"room": {"current_temp": 25}}, _settings()) is None
 
 
 def test_shared_house_average_prefers_canonical_settings(hass, mock_config_entry):
@@ -113,6 +142,7 @@ async def test_plant_commands_evaporative_cooling(hass, mock_config_entry):
         "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
         "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
         "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get
@@ -164,6 +194,7 @@ async def test_plant_retries_until_entity_reports_requested_mode(hass, mock_conf
         "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
         "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
         "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get
@@ -192,6 +223,7 @@ async def test_plant_mode_command_is_not_blocked_by_fan_command_failure(hass, mo
         "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
         "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
         "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get
@@ -228,6 +260,7 @@ async def test_plant_reports_controller_mode_while_cooling_command_is_pending(ha
         "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "fan_only", {"fan_mode": "5"}),
         "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
+        "sensor.living_humidity": State("sensor.living_humidity", "50"),
         "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get

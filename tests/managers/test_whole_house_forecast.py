@@ -1,6 +1,6 @@
 """The card forecast must follow real whole-house mode transitions."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from custom_components.roommind_eklabs.control.thermal_model import RCModel
 from custom_components.roommind_eklabs.managers.whole_house_forecast import (
@@ -53,7 +53,7 @@ def _forecast(fresh_air_rate: float | None):
         forecast_high_temperature=None,
         forecast_peak_hours_away=None,
         weather_forecast=[],
-        forecast_now=datetime(2026, 10, 22, tzinfo=timezone.utc),
+        forecast_now=datetime(2026, 10, 22, tzinfo=UTC),
         now=9 * 60.0,
     ), manager
 
@@ -116,7 +116,7 @@ def test_fresh_air_effect_learns_at_normal_thirty_second_update_rate():
 
 
 def test_hourly_forecast_interpolates_from_live_outdoor_reading():
-    now = datetime(2026, 10, 22, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 22, tzinfo=UTC)
     value, used = _forecast_value(
         [{"datetime": (now + timedelta(hours=1)).isoformat(), "temperature": 30.0}],
         field="temperature",
@@ -129,7 +129,7 @@ def test_hourly_forecast_interpolates_from_live_outdoor_reading():
 
 
 def test_forecast_warming_can_switch_fresh_air_to_evaporative():
-    now = datetime(2026, 10, 22, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 22, tzinfo=UTC)
     manager = WholeHousePlantManager(
         WholeHousePlantConfig(
             entity_id="climate.cooler",

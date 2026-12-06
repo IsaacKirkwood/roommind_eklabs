@@ -94,14 +94,14 @@ The settings page saves each changed field without resubmitting an older copy of
 
 ### Whole-house fan and evaporative cooling example
 
-In **RoomMind > Settings > Whole-house cooler**, select **Auto** to let RoomMind choose between fan-only and evaporative modes. The following is the EKLabs MagIQtouch configuration with the v0.8.29 cooling update; it is an example, not a default applied to every installation.
+In **RoomMind > Settings > Whole-house cooler**, select **Auto** to let RoomMind choose between fan-only and evaporative modes. The following is the EKLabs MagIQtouch configuration with the v0.8.30 comfort and learning audit; it is an example, not a default applied to every installation.
 
 | Setting | EKLabs value | Effect |
 |---|---:|---|
 | Cooling target / start / stop margin | 25°C / 0.5°C / 0.2°C | Normally starts evaporative cooling at 25.5°C and may stop after reaching 25.2°C. |
-| Fresh-air indoor start | Above 23°C | Requests fan-only below the outdoor limit, independently of the evaporative target. |
+| Fresh-air indoor start | Above 24°C | Requests fan-only below the outdoor limit, independently of the evaporative target. Automatic fan cooling stops at this floor even during its minimum run. |
 | Fresh-air outdoor limit | Below 28°C | At exactly 28°C, the normal fan-only cooling path is excluded. |
-| Require cooler outside air | Off | Normal fan-only mode can run below 28°C even when outside is warmer than indoors. This may warm the house. |
+| Require cooler outside air | On | Automatic fresh-air cooling must actually cool the house. Explicit Fresh mode and ventilation requests remain available. |
 | Fresh-air outdoor humidity limit | 75% | Blocks automatic fresh-air cooling above this humidity. |
 | Evaporative outdoor minimum | 28°C | Normally switches to evaporative cooling at or above 28°C when cooling is needed and safeguards pass. Forecast pre-cooling is the exception below 28°C. |
 | Evaporative outdoor / indoor humidity limits | 65% / 60% | Avoids water cooling in humid conditions; indoor humidity must fall 5 percentage points below the limit before restarting. |
@@ -116,7 +116,13 @@ Forecast pre-cooling uses the highest **remaining hourly forecast temperature fo
 
 The optional boost is configured under **Upstairs hot-room boost**. Choose temperature sensors in rooms served by the cooler. It affects demand and fan speed, never substitutes the hottest room for the house average used by the thermal model or humidity checks. During boost, fresh air is preferred only when genuinely cooler than the house. A hot-room request may end a warmer fresh-air minimum run early and switch to eligible evaporative cooling. Missing or stale boost readings return control to normal house demand. Live data includes `hot_room_boost_active`, `hot_room_temperature`, and `hot_room_sensor`. Forecasting approximates the hot-room temperature excess as constant relative to the predicted house average; it is not a trained upstairs-room forecast.
 
-The old `maximum_cooling_run_minutes` and `cooling_rest_minutes` settings are retired and removed during load/save, including from older clients. Indoor humidity still stops water cooling at 60% in this installation and must fall to 55% before restarting. The separate generic maximum-runtime protection is retained.
+The old `maximum_cooling_run_minutes` and `cooling_rest_minutes` settings are retired and removed during load/save, including from older clients. Indoor humidity stops water cooling at 60% in this installation and must fall to 55% before restarting **after that limit was reached**. Ordinary starts below 60% do not need the extra restart margin. Missing indoor humidity blocks water cooling. The separate generic maximum-runtime protection is retained; reaching it latches a fault until Off is selected, followed by the desired mode, rather than repeatedly stopping and restarting.
+
+### Comfort, learning and efficiency audit (v0.8.30)
+
+See the [2026-12-06 audit](docs/audits/2026-12-06-comfort-and-learning.md) for findings, regression coverage and remaining limits. Learning now uses measured elapsed time and time-averaged inputs, skips cached/pending/preparing controller states, and rebases after unobserved intervals or house-sensor changes without resetting learned parameters. Individual room models pause while the unmodelled central air system is operating. Use [Magiqtouch integration v1.1.9 or later](https://github.com/IsaacKirkwood/magiqtouch-modbus-esp32-ha-EKLabs/releases/latest) for physical preparation and cooling feedback.
+
+MPC's energy preference penalises relative actuator effort. Learned thermal rates are not electrical watts, and RoomMind does not estimate a power bill from them. Fresh-air priority, humidity limits, occupancy gates, proportional fan demand and the bounded upstairs boost remain the main whole-house efficiency controls. Forecasts refresh every ten minutes with a bounded thirty-minute last-good fallback; missing weather does not stop normal sensor-based control.
 
 ### House cooling dashboard card
 

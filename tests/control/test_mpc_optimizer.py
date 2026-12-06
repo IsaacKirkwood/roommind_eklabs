@@ -11,6 +11,23 @@ from custom_components.roommind_eklabs.control.mpc_optimizer import MPCOptimizer
 from custom_components.roommind_eklabs.control.thermal_model import RCModel
 
 
+def test_energy_preference_is_invariant_to_thermal_model_units():
+    """C=1 learned rates and the same model in W/Wh must give the same action."""
+    models = [RCModel(C=scale, U=0.15 * scale, Q_heat=3 * scale, Q_cool=4 * scale) for scale in (1, 1000)]
+    plans = [
+        MPCOptimizer(model).optimize(
+            T_room=24.2,
+            T_outdoor_series=[28.0] * 12,
+            heat_target_series=[19.0] * 12,
+            cool_target_series=[24.0] * 12,
+            dt_minutes=5,
+        )
+        for model in models
+    ]
+    assert plans[0].actions == plans[1].actions
+    assert plans[0].temperatures == pytest.approx(plans[1].temperatures)
+
+
 def test_optimizer_idle_at_target():
     """When at target with no heat loss, plan should be all idle."""
     model = RCModel(C=2.0, U=50.0, Q_heat=1000.0, Q_cool=1500.0)

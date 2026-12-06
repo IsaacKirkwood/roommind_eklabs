@@ -158,7 +158,7 @@ export class RmeSettingsWholeHousePlant extends LitElement {
             ${this._number("Minimum outdoor temperature", "minimum_outdoor_cooling_temp", "°C", 0, 40, 0.5, "Blocks evaporative cooling below this outdoor temperature.")}
             ${this._number("Maximum outdoor humidity", "evaporative_max_outdoor_humidity", "%", 10, 100, 1, "Blocks evaporative cooling when outside air is wetter than this limit.")}
             ${this._number("Maximum indoor humidity", "evaporative_max_indoor_humidity", "%", 30, 100, 1, "Stops evaporative cooling when the house reaches this humidity.")}
-            ${this._number("Humidity restart margin", "evaporative_humidity_resume_delta", "%", 1, 20, 1, "Indoor humidity must fall this far below the limit before cooling restarts.")}
+            ${this._number("Humidity restart margin", "evaporative_humidity_resume_delta", "%", 1, 20, 1, "After the humidity limit is reached, indoor humidity must fall this far below it before water cooling restarts. Ordinary starts do not need this extra margin.")}
             ${this._number("Minimum evaporative advantage", "evaporative_min_indoor_outdoor_delta", "°C", 0, 15, 0.5, "Required difference between indoor temperature and estimated outdoor wet-bulb temperature.")}
           </div>
         `,
@@ -184,11 +184,11 @@ export class RmeSettingsWholeHousePlant extends LitElement {
         html`
           <div class="grid">
             ${this._number("Minimum evaporative run", "minimum_cooling_run_minutes", "min", 0, 120, 5, "Keep evaporative cooling running for at least this long unless a safety gate opens.")}
-            ${this._number("Minimum fresh-air run", "minimum_ventilation_run_minutes", "min", 0, 120, 5, "Keep fan-only cooling running for at least this long unless a safety gate opens.")}
+            ${this._number("Minimum fresh-air run", "minimum_ventilation_run_minutes", "min", 0, 120, 5, "Keep fan-only cooling running while outside air remains suitable. Explicit Fresh mode or a ventilation request can still run the fan without cooling demand.")}
             ${this._number("Cooling minimum fan speed", "cooling_fan_min_speed", "/ 10", 1, 10, 1, "Lowest fan level for a small evaporative cooling demand.")}
             ${this._number("Cooling maximum fan speed", "cooling_fan_max_speed", "/ 10", 1, 10, 1, "Highest fan level used as cooling demand grows.")}
             ${this._number("Fresh-air minimum fan speed", "ventilation_fan_speed", "/ 10", 1, 10, 1, "Base speed for fresh-air requests. When outdoor air is cooler than indoors, fan-only cooling can rise toward the cooling maximum as the temperature gap grows.")}
-            ${this._number("Maximum continuous run", "max_continuous_runtime_minutes", "min", 15, 720, 15, "Stops the plant after this continuous runtime and reports a fault.")}
+            ${this._number("Maximum continuous run", "max_continuous_runtime_minutes", "min", 15, 720, 15, "Safety limit, separate from normal cooling cycles. When reached, cooling stays stopped until you select Off, then Auto, Cool or Fresh again. Set this long enough for a hot day.")}
           </div>
         `,
       )}
@@ -211,7 +211,7 @@ export class RmeSettingsWholeHousePlant extends LitElement {
         "RoomMind checks that the climate entity follows each command and stops safely if it does not.",
         html`
           <div class="grid">
-            ${this._number("Command response timeout", "feedback_timeout_seconds", "sec", 30, 1800, 10, "Time allowed for a slow controller to report the requested mode before a fault. Five minutes is recommended for weak Wi-Fi.")}
+            ${this._number("Command response timeout", "feedback_timeout_seconds", "sec", 30, 1800, 10, "Time allowed for an available controller to follow a command. The Magiqtouch integration's bounded retry queue takes priority during reconnection; RoomMind will not cancel that request early.")}
             ${this._number("Legacy stale threshold", "stale_after_seconds", "sec", 60, 1800, 30, "Retained for compatibility; availability and command feedback provide live safety checks.")}
           </div>
         `,

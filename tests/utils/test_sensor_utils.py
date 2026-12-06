@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.roommind_eklabs.utils.sensor_utils import read_sensor_value
 
 
@@ -19,6 +21,14 @@ def _make_hass_no_state() -> MagicMock:
     hass = MagicMock()
     hass.states.get.return_value = None
     return hass
+
+
+@pytest.mark.parametrize("invalid", ["nan", "inf", "-inf"])
+def test_nonfinite_sensor_and_climate_attributes_are_ignored(invalid):
+    hass = _make_hass("sensor.temp", invalid)
+    assert read_sensor_value(hass, "sensor.temp", "room", "temperature") is None
+    hass.states.get.return_value.attributes = {"current_temperature": invalid}
+    assert read_sensor_value(hass, "climate.room", "room", "temperature") is None
 
 
 # ---------------------------------------------------------------------------

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
+from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -26,7 +28,8 @@ def _read_climate_attribute(state: Any, value_name: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        value = float(raw)
+        return value if isfinite(value) else None
     except (ValueError, TypeError):
         return None
 
@@ -36,6 +39,8 @@ def read_sensor_value(
     entity_id: str | None,
     area_id: str,
     value_name: str,
+    *,
+    max_age_seconds: float | None = None,
 ) -> float | None:
     """Read a numeric sensor value, returning None on failure.
 
@@ -58,13 +63,17 @@ def read_sensor_value(
     state = hass.states.get(entity_id)
     if state is None or state.state in ("unavailable", "unknown"):
         return None
+    if max_age_seconds is not None and isinstance(state.last_reported, datetime):
+        if (datetime.now(UTC) - state.last_reported).total_seconds() > max_age_seconds:
+            return None
 
     # Climate entities store values in attributes, not state
     if entity_id.startswith("climate."):
         return _read_climate_attribute(state, value_name)
 
     try:
-        return float(state.state)
+        value = float(state.state)
+        return value if isfinite(value) else None
     except (ValueError, TypeError):
         _LOGGER.warning(
             "Room '%s': could not parse %s from '%s'",

@@ -33,6 +33,35 @@ async def test_no_weather_entity_returns_empty():
 
 
 @pytest.mark.asyncio
+async def test_cache_reuses_forecast_and_expires_after_outage(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("custom_components.roommind_eklabs.managers.weather_manager.monotonic", lambda: clock[0])
+    hass = _make_hass()
+    hass.states.get.return_value = _make_available_state()
+    hass.services.async_call = AsyncMock(return_value={"weather.home": {"forecast": [{"temperature": 25}]}})
+    mgr = WeatherManager(hass)
+    settings = {"weather_entity": "weather.home"}
+    assert await mgr.async_read_forecast(settings) == [{"temperature": 25}]
+    clock[0] += 30
+    assert await mgr.async_read_forecast(settings) == [{"temperature": 25}]
+    hass.services.async_call.assert_awaited_once()
+    hass.states.get.return_value = None
+    clock[0] += 600
+    assert await mgr.async_read_forecast(settings) == [{"temperature": 25}]
+    clock[0] += 1800
+    assert await mgr.async_read_forecast(settings) == []
+    assert await mgr.async_read_forecast({"weather_entity": "weather.other"}) == []
+
+
+def test_invalid_weather_values_cannot_poison_predictions():
+    mgr = WeatherManager(_make_hass())
+    assert mgr._convert_forecast_temps([{"temperature": "nan"}, {"temperature": "bad"}, {"temperature": "24"}]) == [
+        {"temperature": 24}
+    ]
+    assert mgr.extract_cloud_series([{"cloud_coverage": "bad"}, {"cloud_coverage": 500}]) == [None, 100]
+
+
+@pytest.mark.asyncio
 async def test_forecast_entry_without_temperature():
     """Forecast entry without 'temperature' key is passed through unchanged."""
     hass = _make_hass()

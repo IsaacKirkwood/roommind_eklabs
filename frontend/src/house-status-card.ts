@@ -133,6 +133,8 @@ export class RoomMindHouseStatusCard extends LitElement {
     const live = plant.live;
     if (!plant.enabled) return "RoomMind cooling is off";
     if (live?.command_pending) return "Waiting for the cooler";
+    if (live?.feedback_live === false) return "Waiting for controller";
+    if (live?.preparing) return "Preparing cooling";
     if (live?.mode === "cool") return "Evaporative cooling";
     if (live?.mode === "fan_only") return "Fresh-air cooling";
     return "Cooling is resting";

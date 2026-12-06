@@ -146,7 +146,11 @@ async def _send_idle_setpoint(
 ) -> None:
     """Lower a device's temperature setpoint during idle. Best-effort."""
     current = state.attributes.get("temperature")
-    if current is not None and round(float(current), 1) == round(setpoint, 1):
+    try:
+        already_set = current is not None and round(float(current), 1) == round(setpoint, 1)
+    except (TypeError, ValueError):
+        already_set = False
+    if already_set:
         _setpoint_override_warned.discard(entity_id)
         return
 

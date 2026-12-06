@@ -341,7 +341,10 @@ async def test_mpc_apply_call_hvac_off_uses_idle_action():
         "fan_modes": ["low"],
         "temperature": 23.0,
     }
-    hass.states.get = MagicMock(return_value=state)
+    trv_state = MagicMock()
+    trv_state.state = "heat"
+    trv_state.attributes = {**state.attributes, "hvac_modes": ["heat", "fan_only", "off"]}
+    hass.states.get = MagicMock(side_effect=lambda eid: trv_state if eid == "climate.trv1" else state)
 
     # Room with TRV + AC. During cooling, TRVs get "off" via _call.
     # If the TRV has idle_action=fan_only, it should get fan_only.
@@ -612,7 +615,10 @@ async def test_mpc_apply_call_hvac_off_delegates_low():
         "max_temp": 35.0,
         "temperature": 23.0,
     }
-    hass.states.get = MagicMock(return_value=state)
+    trv_state = MagicMock()
+    trv_state.state = "heat"
+    trv_state.attributes = {**state.attributes, "hvac_modes": ["heat", "off"]}
+    hass.states.get = MagicMock(side_effect=lambda eid: trv_state if eid == "climate.trv_low" else state)
 
     # Room with TRV (low) + AC — during cooling, TRVs get "off" via _call.
     # The TRV with idle_action="low" should get its setpoint lowered instead.
@@ -1113,7 +1119,10 @@ async def test_mpc_apply_call_hvac_off_delegates_setback():
         "max_temp": 35.0,
         "temperature": 20.0,
     }
-    hass.states.get = MagicMock(return_value=state)
+    trv_state = MagicMock()
+    trv_state.state = "heat"
+    trv_state.attributes = {**state.attributes, "hvac_modes": ["heat", "off"]}
+    hass.states.get = MagicMock(side_effect=lambda eid: trv_state if eid == "climate.trv1" else state)
 
     # Room with TRV + AC. During cooling, TRVs get "off" via _call.
     room = make_room(thermostats=["climate.trv1"], acs=["climate.ac1"])

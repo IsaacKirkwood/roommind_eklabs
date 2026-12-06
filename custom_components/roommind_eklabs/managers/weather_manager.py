@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from math import isfinite
+from time import monotonic
 
 from homeassistant.core import HomeAssistant
 
@@ -17,6 +20,9 @@ class WeatherManager:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._outdoor_forecast: list[dict] = []
+        self._forecast_entity = ""
+        self._next_fetch = 0.0
+        self._last_success: float | None = None
 
     @property
     def forecast(self) -> list[dict]:
@@ -26,9 +32,21 @@ class WeatherManager:
     async def async_read_forecast(self, settings: dict) -> list[dict]:
         """Read weather forecast from configured weather entity."""
         weather_entity = settings.get("weather_entity", "")
+        now = monotonic()
+        if weather_entity != self._forecast_entity:
+            self._outdoor_forecast = []
+            self._last_success = None
+            self._next_fetch = 0.0
+            self._forecast_entity = weather_entity
         if not weather_entity:
             self._outdoor_forecast = []
             return []
+
+        if self._last_success is not None and now - self._last_success > 30 * 60:
+            self._outdoor_forecast = []
+        if now < self._next_fetch:
+            return self._outdoor_forecast
+        self._next_fetch = now + 60
 
         # Calling get_forecasts on a missing/unavailable entity makes HA core
         # log a warning (e.g. during startup before the weather integration
@@ -39,23 +57,27 @@ class WeatherManager:
                 "Weather entity %s not available, skipping forecast read",
                 weather_entity,
             )
-            self._outdoor_forecast = []
-            return []
+            return self._outdoor_forecast
 
         # Modern approach: use weather.get_forecasts service (HA 2024.6+)
         try:
-            response = await self.hass.services.async_call(
-                "weather",
-                "get_forecasts",
-                {"entity_id": weather_entity, "type": "hourly"},
-                blocking=True,
-                return_response=True,
+            response = await asyncio.wait_for(
+                self.hass.services.async_call(
+                    "weather",
+                    "get_forecasts",
+                    {"entity_id": weather_entity, "type": "hourly"},
+                    blocking=True,
+                    return_response=True,
+                ),
+                timeout=10,
             )
             entity_data = response.get(weather_entity, {}) if isinstance(response, dict) else {}  # type: ignore[union-attr]
             forecasts = entity_data.get("forecast", []) if isinstance(entity_data, dict) else []
             if isinstance(forecasts, list) and forecasts:
                 result = self._convert_forecast_temps(forecasts)  # type: ignore[arg-type]
                 self._outdoor_forecast = result
+                self._last_success = now
+                self._next_fetch = now + 10 * 60
                 return result
         except Exception:  # noqa: BLE001
             _LOGGER.debug(
@@ -66,22 +88,29 @@ class WeatherManager:
         # Fallback: read deprecated state attribute (older HA versions)
         state = self.hass.states.get(weather_entity)
         if state is None:
-            self._outdoor_forecast = []
-            return []
+            return self._outdoor_forecast
         forecast = state.attributes.get("forecast")
         if isinstance(forecast, list):
             result = self._convert_forecast_temps(forecast)
             self._outdoor_forecast = result
+            self._last_success = now
+            self._next_fetch = now + 10 * 60
             return result
-        self._outdoor_forecast = []
-        return []
+        return self._outdoor_forecast
 
     def _convert_forecast_temps(self, forecasts: list[dict]) -> list[dict]:
         """Convert forecast temperatures from HA units to Celsius."""
         result = []
         for f in forecasts:
+            if not isinstance(f, dict):
+                continue
             if "temperature" in f:
-                result.append({**f, "temperature": ha_temp_to_celsius(self.hass, f["temperature"])})
+                try:
+                    temperature = float(f["temperature"])
+                except (ValueError, TypeError):
+                    continue
+                if isfinite(temperature):
+                    result.append({**f, "temperature": ha_temp_to_celsius(self.hass, temperature)})
             else:
                 result.append(f)
         return result
@@ -97,5 +126,9 @@ class WeatherManager:
         series: list[float | None] = []
         for entry in forecast:
             cc = entry.get("cloud_coverage")
-            series.append(float(cc) if cc is not None else None)
+            try:
+                value = float(cc)
+                series.append(min(100.0, max(0.0, value)) if isfinite(value) else None)
+            except (ValueError, TypeError):
+                series.append(None)
         return series if any(v is not None for v in series) else None

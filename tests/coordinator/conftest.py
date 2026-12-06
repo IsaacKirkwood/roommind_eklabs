@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import count
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.conftest import make_mock_states_get  # noqa: F401
@@ -57,6 +58,10 @@ def _create_coordinator(hass, mock_config_entry):
 
     with patch("homeassistant.helpers.frame.report_usage"):
         coordinator = RoomMindCoordinator(hass, mock_config_entry)
+    # Multi-cycle tests represent real 30-second polls rather than immediate
+    # successive calls. Production learning now measures elapsed time.
+    clock = count(1000.0, 30.0)
+    coordinator._learning_clock = lambda: next(clock)
     return coordinator
 
 

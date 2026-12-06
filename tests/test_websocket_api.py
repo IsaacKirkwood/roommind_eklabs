@@ -72,6 +72,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "rooms": {},
             "outdoor_temp": None,
             "outdoor_humidity": None,
+            "outdoor_humidity_source": "none",
             "vacation_active": False,
             "vacation_temp": None,
             "vacation_until": None,
@@ -96,6 +97,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "compressor_groups": [],
             "shared_heat_sources": [],
             "whole_house_plant": {"live": {}},
+            "whole_house_override": {"mode": "off", "temperature": 20.0, "until": None},
         },
     )
 

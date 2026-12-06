@@ -1,5 +1,7 @@
 """Tests for whole-house plant safety and mode planning."""
 
+from dataclasses import replace
+
 from custom_components.roommind_eklabs.managers.whole_house_plant_manager import (
     MODE_COOL,
     MODE_OFF,
@@ -39,6 +41,49 @@ def test_fresh_air_is_preferred_for_temperature_demand():
     assert plan.cooling_allowed is True
     assert plan.fresh_air_suitable is True
     assert plan.reason == "fresh air preferred for cooling"
+
+
+def test_humidity_restart_margin_only_applies_after_limit_is_reached():
+    manager = WholeHousePlantManager(
+        WholeHousePlantConfig(
+            "climate.plant",
+            evaporative_max_indoor_humidity=60,
+            evaporative_humidity_resume_delta=5,
+        )
+    )
+    assert _evaluate(manager, indoor_humidity=58, outdoor_temperature=30).mode == MODE_COOL
+    assert _evaluate(manager, indoor_humidity=60, outdoor_temperature=30, now=1100).mode == MODE_OFF
+    assert _evaluate(manager, indoor_humidity=58, outdoor_temperature=30, now=1200).mode == MODE_OFF
+    assert _evaluate(manager, indoor_humidity=55, outdoor_temperature=30, now=1300).mode == MODE_COOL
+
+
+def test_missing_indoor_humidity_cannot_bypass_water_protection():
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant"))
+    plan = _evaluate(manager, indoor_humidity=None, outdoor_temperature=30)
+    assert plan.mode == MODE_OFF
+    assert plan.reason == "waiting for indoor humidity"
+
+
+def test_minimum_fresh_air_run_yields_when_outside_conditions_deteriorate():
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant"))
+    assert _evaluate(manager, now=1000).mode == MODE_VENTILATE
+    assert _evaluate(manager, outdoor_temperature=32, now=1030).mode == MODE_COOL
+
+
+def test_automatic_fan_run_stops_at_indoor_floor_before_minimum_run():
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", fresh_air_min_indoor_temperature=24))
+    assert _evaluate(manager, indoor_temperature=27, now=1000).mode == MODE_VENTILATE
+    assert _evaluate(manager, indoor_temperature=23.8, now=1030).mode == MODE_OFF
+
+
+def test_pending_transport_request_does_not_get_replaced_with_off():
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", feedback_timeout_seconds=120))
+    for now in (1000, 1030, 1200, 1500):
+        plan = _evaluate(manager, outdoor_temperature=32, now=now, feedback_pending=True)
+        assert plan.mode == MODE_COOL
+        assert plan.fault is None
+    assert _evaluate(manager, outdoor_temperature=32, now=1530).fault is None
+    assert _evaluate(manager, outdoor_temperature=32, now=1660).fault == "plant failed to follow command"
 
 
 def test_evaporative_cooling_is_used_when_outside_is_above_fresh_air_limit():
@@ -320,6 +365,11 @@ def test_maximum_runtime_stops_plant():
     plan = _evaluate(manager, outdoor_temperature=25.0, reported_mode=MODE_COOL, now=1601)
     assert plan.mode == MODE_OFF
     assert plan.fault == "maximum runtime exceeded"
+    assert _evaluate(manager, now=2000).fault == "maximum runtime exceeded"
+    manager.config = replace(manager.config, operating_mode=MODE_OFF)
+    assert _evaluate(manager, now=2030).fault is None
+    manager.config = replace(manager.config, operating_mode="auto")
+    assert _evaluate(manager, now=2060).mode != MODE_OFF
 
 
 def test_cooling_holds_for_minimum_run_then_stops_at_target():

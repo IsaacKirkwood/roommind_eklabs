@@ -364,9 +364,12 @@ class MPCOptimizer:
             elif T > c_tgt:
                 total_cost += self.w_comfort * (T - c_tgt) ** 2
             # else: inside dead band, no comfort cost
-            # Energy cost: proportional to HVAC power for min_run blocks
+            # Learned models use C=1 and their Q is a temperature rate, not
+            # measured electrical watts. Penalise relative actuator effort so
+            # changing RC units cannot silently erase the energy preference.
             if j < self.min_run_blocks and action != MODE_IDLE:
-                total_cost += self.w_energy * abs(Q) / 1000.0
+                rated = self.model.Q_heat if action == MODE_HEATING else self.model.Q_cool
+                total_cost += self.w_energy * 0.1 * min(1.0, abs(Q) / max(abs(rated), 1e-9))
 
         return total_cost
 
@@ -401,11 +404,12 @@ class MPCOptimizer:
 
         Returns (power_fraction in [0,1], mode).
         """
-        if not math.isfinite(T_room) or not math.isfinite(target):
+        if not all(math.isfinite(value) for value in (T_room, T_outdoor, target, self.model.C)) or self.model.C <= 0:
             return 0.0, MODE_IDLE
 
         dt_h = dt_minutes / 60.0
-        alpha = self.model.U
+        capacitance = self.model.C
+        alpha = self.model.U / capacitance
         if alpha < 0.01:
             beta = alpha * dt_h  # Euler approx for tiny alpha
         else:
@@ -418,21 +422,21 @@ class MPCOptimizer:
         T_drift = T_room + beta * (T_outdoor - T_room)
         # Add predicted solar gain to drift
         if alpha > 0.01:
-            T_drift += beta * self.model.Q_solar * q_solar / alpha
+            T_drift += beta * self.model.Q_solar * q_solar / (capacitance * alpha)
         else:
-            T_drift += self.model.Q_solar * q_solar * dt_h
+            T_drift += self.model.Q_solar * q_solar * dt_h / capacitance
         # Add residual heat from thermal mass to drift
         if q_residual > 0:
             if alpha > 0.01:
-                T_drift += beta * self.model.Q_heat * q_residual / alpha
+                T_drift += beta * self.model.Q_heat * q_residual / (capacitance * alpha)
             else:
-                T_drift += self.model.Q_heat * q_residual * dt_h
+                T_drift += self.model.Q_heat * q_residual * dt_h / capacitance
         # Add predicted occupancy gain to drift
         if q_occupancy > 0:
             if alpha > 0.01:
-                T_drift += beta * self.model.Q_occupancy * q_occupancy / alpha
+                T_drift += beta * self.model.Q_occupancy * q_occupancy / (capacitance * alpha)
             else:
-                T_drift += self.model.Q_occupancy * q_occupancy * dt_h
+                T_drift += self.model.Q_occupancy * q_occupancy * dt_h / capacitance
 
         # Reference sub-target: close `approach_rate` of the remaining gap this block
         # instead of the whole gap (deadbeat). approach_rate=1.0 => T_ref == target =>
@@ -440,10 +444,10 @@ class MPCOptimizer:
         # Holding power is preserved: at steady state (T_room == target) T_ref == target
         # for any approach_rate, so Q_required reduces to the holding power.
         T_ref = T_room + self.approach_rate * (target - T_room)
-        Q_required = (T_ref - T_drift) * alpha / beta
+        Q_required = (T_ref - T_drift) * capacitance * alpha / beta
 
         # Energy penalty: bias toward less power based on comfort/energy weights
-        energy_bias = (self.w_energy / max(self.w_comfort, 0.01)) * alpha / beta * 0.1
+        energy_bias = (self.w_energy / max(self.w_comfort, 0.01)) * capacitance * alpha / beta * 0.1
         if Q_required > 0:
             Q_required = max(0.0, Q_required - energy_bias)
         elif Q_required < 0:

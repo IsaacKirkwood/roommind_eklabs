@@ -41,6 +41,20 @@ def test_uncertain_model_remains_in_fallback():
     assert advice.cooling_ready is False
 
 
+def test_broken_prediction_falls_back_without_stopping_control():
+    models = _models()
+    models.get_model.return_value.predict.side_effect = ArithmeticError("bad model")
+    advice = get_whole_house_mpc_advice(models, 25, 32)
+    assert advice.predicted_temperature is None
+    assert not advice.cooling_ready
+
+
+def test_idle_advice_accounts_for_sunlight():
+    models = _models()
+    get_whole_house_mpc_advice(models, 25, 32, q_solar=0.8)
+    assert models.get_model.return_value.predict.call_args.kwargs["q_solar"] == 0.8
+
+
 def test_forecast_is_bounded_against_runaway_model():
     advice = get_whole_house_mpc_advice(_models(predicted=40.0), 24.0, 35.0)
     assert advice.predicted_temperature == 27.0

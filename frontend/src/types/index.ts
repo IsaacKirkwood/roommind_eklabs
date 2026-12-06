@@ -207,6 +207,8 @@ export interface WholeHousePlant {
     mode?: "off" | "cool" | "fan_only";
     requested_mode?: "off" | "cool" | "fan_only";
     command_pending?: boolean;
+    feedback_live?: boolean;
+    preparing?: boolean;
     reason?: string;
     fault?: string | null;
     current_temperature?: number | null;
