@@ -42,7 +42,21 @@ windows, covers, coils, compressor groups, storage and WebSocket settings. New
 regressions exercise the findings above. The bridge suite also tests real HTTP
 acceptance versus later status confirmation and ownership fallback. TypeScript
 compilation, both production bundles, backend lint and frontend lint are checked.
-Frontend lint retains four existing console warnings, with no errors.
+Final result: **2,314 RoomMind tests and all 11 bridge tests passed**. Frontend
+lint retains four existing console warnings, with no errors.
+
+## Deployment verification
+
+Both integrations were backed up and deployed, and HA was restarted once.
+The board reported physical cooling active, operating state 22, healthy HVAC
+link and fan 10. HA independently reported connected, confirmed, no pending
+commands, status age zero and the same physical cooling/fan feedback.
+
+The UI saved and retained the 25°C target, 60% indoor humidity limit, 5-point
+humidity restart margin and enabled upstairs boost. Automatic fresh-air cooling
+now requires cooler outdoor air. The generic runtime safety limit was extended
+from four to twelve hours to avoid stopping a legitimate hot-day cooling run.
+These are live installation settings, not new global defaults.
 
 Testing does not measure household kWh or prove long-term model accuracy. Existing
 learned parameters and counters are retained; clean new observations allow them

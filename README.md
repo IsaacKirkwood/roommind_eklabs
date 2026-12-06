@@ -111,6 +111,7 @@ In **RoomMind > Settings > Whole-house cooler**, select **Auto** to let RoomMind
 | Upstairs hot-room boost | On for selected upstairs sensors | A selected room more than 1.5°C above target requests extra cooling; boost ends at 0.5°C above target. |
 | Boost fan / house floor | At least 7/10, capped by cooling maximum / 1°C below target | Fan demand follows the hottest selected room; boost stops if the house average falls below 24°C for a 25°C target. |
 | Hot-room reading freshness | 15 minutes | Uses the last sensor report, including unchanged reported values; ignores unavailable or older readings. |
+| Generic continuous-run safety limit | 12 hours | Allows a full hot day. Reaching the limit stops the plant until Off is selected and then the desired mode is restored. |
 
 Forecast pre-cooling uses the highest **remaining hourly forecast temperature for the current local day** from the configured weather entity. If the forecast is unavailable, RoomMind follows the normal temperature and humidity rules. Manual **Cool** mode or a temporary Cool override bypasses Auto's mode choice, but humidity, wet-bulb, presence, air-quality, controller feedback, generic runtime and gas-heating protections still apply. Ducted evaporative cooling needs an open window, door, or other exhaust path; configure **Require an open exhaust path** with a suitable sensor if you have one.
 
@@ -128,10 +129,10 @@ MPC's energy preference penalises relative actuator effort. Learned thermal rate
 
 RoomMind includes a read-only dashboard card for household members who want to see what the whole-house cooler is doing without changing its settings. The full layout shows the indoor temperature, cooling target, outdoor temperature, fan speed, humidity, current mode, why that mode was chosen, the highest remaining forecast temperature today, and a 30-minute model estimate.
 
-Install [RoomMind v0.8.29 or later](https://github.com/IsaacKirkwood/roommind_eklabs/releases/latest) and restart Home Assistant. In **Settings → Dashboards → Resources**, add the following URL as a **JavaScript module**. If you already added the card, **edit the existing resource URL** to this one so your dashboard loads the latest compact layout:
+Install [RoomMind v0.8.30 or later](https://github.com/IsaacKirkwood/roommind_eklabs/releases/latest) and restart Home Assistant. In **Settings → Dashboards → Resources**, add the following URL as a **JavaScript module**. If you already added the card, **edit the existing resource URL** to this one so your dashboard loads the latest status labels:
 
 ```text
-/roommind_eklabs/roommind-house-status-card.js?v=0.8.29
+/roommind_eklabs/roommind-house-status-card.js?v=0.8.30
 ```
 
 Add a **Manual** card to any dashboard for the full layout:
