@@ -1,0 +1,125 @@
+"""Hot-room demand cannot override moisture, occupancy or equipment gates."""
+
+import pytest
+
+from custom_components.roommind_eklabs.managers.whole_house_plant_manager import (
+    MODE_COOL,
+    MODE_OFF,
+    MODE_VENTILATE,
+    WholeHousePlantConfig,
+    WholeHousePlantManager,
+)
+
+
+def _manager(**changes):
+    return WholeHousePlantManager(
+        WholeHousePlantConfig(
+            "climate.plant",
+            cooling_target=25.0,
+            hot_room_boost_enabled=True,
+            minimum_cooling_run_minutes=0,
+            **changes,
+        )
+    )
+
+
+def _plan(manager, **changes):
+    values = dict(
+        indoor_temperature=25.0,
+        hot_room_temperature=28.0,
+        indoor_humidity=48.0,
+        outdoor_temperature=32.0,
+        outdoor_humidity=26.0,
+        home_occupied=True,
+        area_occupied=True,
+        heating_active=False,
+        exhaust_ready=True,
+        outdoor_air_safe=True,
+        ventilation_requested=False,
+        reported_mode=MODE_OFF,
+        feedback_available=True,
+        feedback_age_seconds=0,
+        now=1000,
+    )
+    values.update(changes)
+    return manager.evaluate(**values)
+
+
+def test_hot_room_can_start_cooling_when_house_average_is_satisfied():
+    plan = _plan(_manager())
+    assert plan.mode == MODE_COOL
+    assert plan.fan_speed >= 7
+    assert plan.hot_room_boost_active
+    assert plan.reason == "upstairs hot-room boost"
+
+
+def test_boost_hysteresis_stops_at_lower_room_threshold():
+    manager = _manager()
+    assert _plan(manager, hot_room_temperature=26.6).hot_room_boost_active
+    assert _plan(manager, hot_room_temperature=26.0, now=1010).hot_room_boost_active
+    assert not _plan(manager, hot_room_temperature=25.5, now=1020).hot_room_boost_active
+    assert not _plan(manager, hot_room_temperature=26.0, now=1030).hot_room_boost_active
+
+
+def test_missing_hot_room_and_cold_house_disable_boost():
+    manager = _manager()
+    assert _plan(manager).hot_room_boost_active
+    assert not _plan(manager, hot_room_temperature=None).hot_room_boost_active
+    assert not _plan(manager, indoor_temperature=23.9).hot_room_boost_active
+
+
+def test_fan_boost_respects_configured_maximum():
+    plan = _plan(_manager(cooling_fan_max_speed=6), hot_room_temperature=30.0)
+    assert plan.fan_speed == 6
+
+
+def test_boost_prefers_genuinely_cooler_fresh_air():
+    plan = _plan(_manager(), outdoor_temperature=20.0)
+    assert plan.mode == MODE_VENTILATE
+    assert plan.hot_room_boost_active
+    assert plan.fan_speed >= 7
+
+
+def test_boost_does_not_hold_warm_fresh_air_through_minimum_run():
+    manager = _manager(fresh_air_requires_cooler_outdoor=False, fresh_air_max_outdoor_temperature=28.0)
+    manager.state.commanded_mode = MODE_VENTILATE
+    manager.state.mode_since = 999
+    plan = _plan(manager, outdoor_temperature=27.0, reported_mode=MODE_VENTILATE)
+    assert plan.mode == MODE_COOL
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"indoor_humidity": 71.0},
+        {"outdoor_humidity": 80.0},
+        {"home_occupied": False},
+        {"area_occupied": False},
+        {"heating_active": True},
+        {"exhaust_ready": False},
+        {"outdoor_air_safe": False},
+        {"feedback_available": False},
+    ],
+)
+def test_boost_obeys_all_safety_gates(condition):
+    plan = _plan(_manager(require_exhaust_ready=True), **condition)
+    assert plan.mode == MODE_OFF
+    assert not plan.hot_room_boost_active
+
+
+def test_indoor_humidity_stop_and_restart_margin_remain_in_force():
+    manager = _manager(evaporative_max_indoor_humidity=60.0)
+    assert _plan(manager).mode == MODE_COOL
+    assert _plan(manager, indoor_humidity=60.0).mode == MODE_OFF
+    assert _plan(manager, indoor_humidity=57.0).mode == MODE_OFF
+    assert _plan(manager, indoor_humidity=55.0).mode == MODE_COOL
+
+
+def test_manual_off_stays_off_even_with_hot_room():
+    assert _plan(_manager(operating_mode=MODE_OFF)).mode == MODE_OFF
+
+
+def test_boost_does_not_remove_evaporative_advantage_guard():
+    plan = _plan(_manager(evaporative_min_indoor_outdoor_delta=15.0))
+    assert plan.mode == MODE_OFF
+    assert plan.reason == "insufficient evaporative cooling advantage"

@@ -7,6 +7,25 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.roommind_eklabs.const import DEFAULT_COMFORT_TEMP, DEFAULT_ECO_TEMP
+from custom_components.roommind_eklabs.store import _remove_timed_evaporative_rest
+
+
+def test_retiring_evaporative_timers_preserves_humidity_protection():
+    settings = {
+        "whole_house_plant": {
+            "maximum_cooling_run_minutes": 90,
+            "cooling_rest_minutes": 20,
+            "evaporative_max_indoor_humidity": 60.0,
+            "evaporative_humidity_resume_delta": 5.0,
+        }
+    }
+    assert _remove_timed_evaporative_rest(settings)
+    assert settings["whole_house_plant"] == {
+        "evaporative_max_indoor_humidity": 60.0,
+        "evaporative_humidity_resume_delta": 5.0,
+    }
+    assert not _remove_timed_evaporative_rest(settings)
+    assert not _remove_timed_evaporative_rest({})
 
 
 @pytest.mark.asyncio

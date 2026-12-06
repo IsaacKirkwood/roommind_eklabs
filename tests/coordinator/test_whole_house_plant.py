@@ -20,11 +20,13 @@ def test_remaining_daily_forecast_peak_ignores_tomorrow_and_past(hass, mock_conf
         assert coordinator._remaining_daily_forecast_peak([]) == (None, None)
         return
     tomorrow = today_hour + timedelta(hours=2)
-    high, hours = coordinator._remaining_daily_forecast_peak([
-        {"datetime": today_hour.isoformat(), "temperature": 34.0},
-        {"datetime": tomorrow.isoformat(), "temperature": 40.0},
-        {"datetime": (now - timedelta(hours=1)).isoformat(), "temperature": 42.0},
-    ])
+    high, hours = coordinator._remaining_daily_forecast_peak(
+        [
+            {"datetime": today_hour.isoformat(), "temperature": 34.0},
+            {"datetime": tomorrow.isoformat(), "temperature": 40.0},
+            {"datetime": (now - timedelta(hours=1)).isoformat(), "temperature": 42.0},
+        ]
+    )
     assert high == 34.0
     assert hours is not None and 0 <= hours <= 24
 
@@ -78,6 +80,29 @@ def test_shared_house_average_migrates_legacy_plant_settings(hass, mock_config_e
     assert average["occupancy_entities"] == ["binary_sensor.downstairs_presence"]
 
 
+def test_hot_room_reader_uses_fresh_reports_and_canonical_offsets(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    now = dt_util.utcnow()
+    states = {
+        "sensor.hot": State("sensor.hot", "28", {"unit_of_measurement": "°C"}, last_reported=now),
+        "sensor.stale": State(
+            "sensor.stale", "35", {"unit_of_measurement": "°C"}, last_reported=now - timedelta(minutes=20)
+        ),
+        "sensor.missing": State("sensor.missing", "unavailable", last_reported=now),
+        "sensor.fahrenheit": State("sensor.fahrenheit", "80.6", {"unit_of_measurement": "°F"}, last_reported=now),
+    }
+    hass.states.get = states.get
+    raw = {"hot_room_boost_enabled": True, "hot_room_temperature_sensors": list(states)}
+    value, entity_id = coordinator._read_hot_room_temperature(raw, {"temperature_offsets": {"sensor.hot": -0.5}})
+    assert value == 27.5
+    assert entity_id == "sensor.hot"
+    assert coordinator._read_hot_room_temperature({**raw, "hot_room_boost_enabled": False}, {}) == (None, None)
+    assert coordinator._read_hot_room_temperature(
+        {**raw, "hot_room_temperature_sensors": ["sensor.stale", "sensor.missing", "sensor.absent"]}, {}
+    ) == (None, None)
+
+
 @pytest.mark.asyncio
 async def test_plant_commands_evaporative_cooling(hass, mock_config_entry):
     coordinator = _create_coordinator(hass, mock_config_entry)
@@ -93,9 +118,7 @@ async def test_plant_commands_evaporative_cooling(hass, mock_config_entry):
     hass.states.get.side_effect = states.get
     hass.services.async_call = AsyncMock()
 
-    await coordinator._async_control_whole_house_plant(
-        {}, _settings(fresh_air_max_outdoor_temperature=20.0)
-    )
+    await coordinator._async_control_whole_house_plant({}, _settings(fresh_air_max_outdoor_temperature=20.0))
 
     hass.services.async_call.assert_has_awaits(
         [
@@ -151,7 +174,8 @@ async def test_plant_retries_until_entity_reports_requested_mode(hass, mock_conf
     await coordinator._async_control_whole_house_plant({}, settings)
 
     cool_calls = [
-        item for item in hass.services.async_call.await_args_list
+        item
+        for item in hass.services.async_call.await_args_list
         if item.args[:2] == ("climate", "set_hvac_mode") and item.args[2].get("hvac_mode") == "cool"
     ]
     # Initial mode command, post-fan confirmation, then the next-cycle retry.
@@ -159,22 +183,16 @@ async def test_plant_retries_until_entity_reports_requested_mode(hass, mock_conf
 
 
 @pytest.mark.asyncio
-async def test_plant_mode_command_is_not_blocked_by_fan_command_failure(
-    hass, mock_config_entry
-):
+async def test_plant_mode_command_is_not_blocked_by_fan_command_failure(hass, mock_config_entry):
     coordinator = _create_coordinator(hass, mock_config_entry)
     coordinator.outdoor_temp_effective = 22.0
     coordinator.outdoor_humidity = 40.0
     hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
     states = {
         "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "off"),
-        "sensor.living_temperature": State(
-            "sensor.living_temperature", "28", {"unit_of_measurement": "°C"}
-        ),
+        "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
-        "binary_sensor.downstairs_presence": State(
-            "binary_sensor.downstairs_presence", "on"
-        ),
+        "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get
 
@@ -184,9 +202,7 @@ async def test_plant_mode_command_is_not_blocked_by_fan_command_failure(
 
     hass.services.async_call = AsyncMock(side_effect=service_call)
 
-    await coordinator._async_control_whole_house_plant(
-        {}, _settings(fresh_air_max_outdoor_temperature=20.0)
-    )
+    await coordinator._async_control_whole_house_plant({}, _settings(fresh_air_max_outdoor_temperature=20.0))
 
     assert hass.services.async_call.await_args_list[0].args[:3] == (
         "climate",
@@ -194,43 +210,30 @@ async def test_plant_mode_command_is_not_blocked_by_fan_command_failure(
         {"entity_id": "climate.magiqtouch_zone_1", "hvac_mode": "cool"},
     )
 
-    await coordinator._async_control_whole_house_plant(
-        {}, _settings(fresh_air_max_outdoor_temperature=20.0)
-    )
+    await coordinator._async_control_whole_house_plant({}, _settings(fresh_air_max_outdoor_temperature=20.0))
     fan_calls = [
-        item for item in hass.services.async_call.await_args_list
-        if item.args[:2] == ("climate", "set_fan_mode")
+        item for item in hass.services.async_call.await_args_list if item.args[:2] == ("climate", "set_fan_mode")
     ]
     assert len(fan_calls) == 2
     assert coordinator._whole_house_plant_manager.state.commanded_fan_speed is None
 
 
 @pytest.mark.asyncio
-async def test_plant_reports_controller_mode_while_cooling_command_is_pending(
-    hass, mock_config_entry
-):
+async def test_plant_reports_controller_mode_while_cooling_command_is_pending(hass, mock_config_entry):
     coordinator = _create_coordinator(hass, mock_config_entry)
     coordinator.outdoor_temp_effective = 22.0
     coordinator.outdoor_humidity = 40.0
     hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
     states = {
-        "climate.magiqtouch_zone_1": State(
-            "climate.magiqtouch_zone_1", "fan_only", {"fan_mode": "5"}
-        ),
-        "sensor.living_temperature": State(
-            "sensor.living_temperature", "28", {"unit_of_measurement": "°C"}
-        ),
+        "climate.magiqtouch_zone_1": State("climate.magiqtouch_zone_1", "fan_only", {"fan_mode": "5"}),
+        "sensor.living_temperature": State("sensor.living_temperature", "28", {"unit_of_measurement": "°C"}),
         "person.isaac": State("person.isaac", "home"),
-        "binary_sensor.downstairs_presence": State(
-            "binary_sensor.downstairs_presence", "on"
-        ),
+        "binary_sensor.downstairs_presence": State("binary_sensor.downstairs_presence", "on"),
     }
     hass.states.get.side_effect = states.get
     hass.services.async_call = AsyncMock()
 
-    await coordinator._async_control_whole_house_plant(
-        {}, _settings(fresh_air_max_outdoor_temperature=20.0)
-    )
+    await coordinator._async_control_whole_house_plant({}, _settings(fresh_air_max_outdoor_temperature=20.0))
 
     live = coordinator._whole_house_plant_live
     assert live["mode"] == "fan_only"
@@ -289,8 +292,7 @@ async def test_plant_averages_corrected_humidity_sensors(hass, mock_config_entry
     assert coordinator._whole_house_plant_live["entity_id"] == "climate.magiqtouch_zone_1"
     assert hass.services.async_call.await_args_list
     assert all(
-        item.args[2]["entity_id"] == "climate.magiqtouch_zone_1"
-        for item in hass.services.async_call.await_args_list
+        item.args[2]["entity_id"] == "climate.magiqtouch_zone_1" for item in hass.services.async_call.await_args_list
     )
 
 

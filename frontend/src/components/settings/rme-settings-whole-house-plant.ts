@@ -5,7 +5,10 @@ import { inputStyles } from "../../styles/input-styles";
 import "../shared/rme-toggle-row";
 
 type PlantEntityList =
-  "ventilation_request_entities" | "exhaust_ready_entities" | "outdoor_air_lockout_entities";
+  | "ventilation_request_entities"
+  | "exhaust_ready_entities"
+  | "outdoor_air_lockout_entities"
+  | "hot_room_temperature_sensors";
 
 @customElement("rme-settings-whole-house-plant")
 export class RmeSettingsWholeHousePlant extends LitElement {
@@ -161,13 +164,26 @@ export class RmeSettingsWholeHousePlant extends LitElement {
         `,
       )}
       ${this._section(
+        "Upstairs hot-room boost",
+        "Keeps a hot upstairs room from being hidden by the house average. In Auto, selected rooms can request more cooling and a higher fan speed. Humidity and all other safety limits still take priority.",
+        html`
+          <div class="grid">
+            ${this._toggle("Boost hot upstairs rooms", "Uses the hottest fresh reading from the sensors below. House-average temperature remains the input for thermal learning.", "hot_room_boost_enabled", p.hot_room_boost_enabled ?? false)}
+            ${this._picker("Add upstairs temperature sensor", "hot_room_temperature_sensors", ["sensor"], "Choose rooms served by this cooler. Unavailable or old readings cannot trigger a boost.")}
+            ${this._number("Start boost above target", "hot_room_boost_start_delta", "°C", 0.5, 5, 0.1, "Start when a selected upstairs room is hotter than the cooling target plus this margin.")}
+            ${this._number("End boost above target", "hot_room_boost_stop_delta", "°C", 0, 4, 0.1, "End when the hottest selected room falls to target plus this smaller margin.")}
+            ${this._number("Boost minimum fan speed", "hot_room_boost_min_fan_speed", "/ 10", 1, 10, 1, "Minimum fan speed during boost; never exceeds Cooling maximum fan speed.")}
+            ${this._number("Allow house below target by", "hot_room_boost_house_floor_delta", "°C", 0, 3, 0.1, "Stop boosting if the house average falls below target minus this margin, to limit overcooling downstairs.")}
+            ${this._number("Maximum sensor report age", "hot_room_sensor_max_age_minutes", "min", 1, 120, 1, "Ignore a sensor that has not reported within this time. Unchanged readings still count when the sensor reports them again.")}
+          </div>
+        `,
+      )}
+      ${this._section(
         "Run times & fan speed",
-        "Minimum runs reduce rapid cycling. Fan speed rises with cooling demand and slows as the house approaches its target.",
+        "Minimum runs reduce rapid cycling. There are no scheduled evaporative rest periods: cooling continues while needed and conditions remain safe. Fan speed rises with demand.",
         html`
           <div class="grid">
             ${this._number("Minimum evaporative run", "minimum_cooling_run_minutes", "min", 0, 120, 5, "Keep evaporative cooling running for at least this long unless a safety gate opens.")}
-            ${this._number("Maximum evaporative run", "maximum_cooling_run_minutes", "min", 0, 720, 10, "After this much continuous water cooling, switch to fresh air only when outside is cooler than indoors; otherwise rest off. Zero disables timed rests.")}
-            ${this._number("Evaporative rest", "cooling_rest_minutes", "min", 5, 120, 5, "Minimum time before evaporative cooling may start again after its run limit.")}
             ${this._number("Minimum fresh-air run", "minimum_ventilation_run_minutes", "min", 0, 120, 5, "Keep fan-only cooling running for at least this long unless a safety gate opens.")}
             ${this._number("Cooling minimum fan speed", "cooling_fan_min_speed", "/ 10", 1, 10, 1, "Lowest fan level for a small evaporative cooling demand.")}
             ${this._number("Cooling maximum fan speed", "cooling_fan_max_speed", "/ 10", 1, 10, 1, "Highest fan level used as cooling demand grows.")}

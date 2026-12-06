@@ -150,7 +150,7 @@ def test_forecast_precool_uses_wet_bulb_before_fan_changeover():
     assert humid.mode == MODE_OFF
 
 
-def test_evaporative_run_limit_moves_to_fan_then_allows_restart_after_rest():
+def test_evaporative_cooling_continues_past_old_ninety_minute_limit():
     manager = WholeHousePlantManager(
         WholeHousePlantConfig(
             "climate.plant",
@@ -160,8 +160,6 @@ def test_evaporative_run_limit_moves_to_fan_then_allows_restart_after_rest():
             minimum_outdoor_cooling_temp=28.0,
             forecast_precool_enabled=True,
             forecast_precool_high_temperature=32.0,
-            maximum_cooling_run_minutes=90,
-            cooling_rest_minutes=20,
             minimum_cooling_run_minutes=20,
             minimum_ventilation_run_minutes=0,
         )
@@ -173,31 +171,25 @@ def test_evaporative_run_limit_moves_to_fan_then_allows_restart_after_rest():
         forecast_peak_hours_away=3.0,
     )
     assert _evaluate(manager, now=1000, **conditions).mode == MODE_COOL
-    resting = _evaluate(manager, now=6401, reported_mode=MODE_COOL, **conditions)
-    assert resting.mode == MODE_VENTILATE
-    assert resting.reason == "evaporative run limit; fresh air preferred"
-    assert _evaluate(manager, now=7000, reported_mode=MODE_VENTILATE, **conditions).mode == MODE_VENTILATE
-    assert _evaluate(manager, now=7602, reported_mode=MODE_VENTILATE, **conditions).mode == MODE_COOL
+    assert _evaluate(manager, now=6401, reported_mode=MODE_COOL, **conditions).mode == MODE_COOL
+    assert _evaluate(manager, now=7000, reported_mode=MODE_COOL, **conditions).mode == MODE_COOL
+    assert _evaluate(manager, now=7602, reported_mode=MODE_COOL, **conditions).mode == MODE_COOL
 
 
-def test_evaporative_rest_turns_off_when_fresh_air_is_too_hot():
+def test_no_timed_rest_when_outdoor_air_is_hot_and_dry():
     manager = WholeHousePlantManager(
         WholeHousePlantConfig(
             "climate.plant",
             fresh_air_max_outdoor_temperature=28.0,
-            maximum_cooling_run_minutes=60,
-            cooling_rest_minutes=20,
         )
     )
     assert _evaluate(manager, now=1000, outdoor_temperature=32.0).mode == MODE_COOL
-    resting = _evaluate(manager, now=4601, outdoor_temperature=32.0, reported_mode=MODE_COOL)
-    assert resting.mode == MODE_OFF
-    assert resting.reason == "evaporative run limit; resting"
-    assert _evaluate(manager, now=5000, outdoor_temperature=32.0).mode == MODE_OFF
+    assert _evaluate(manager, now=4601, outdoor_temperature=32.0, reported_mode=MODE_COOL).mode == MODE_COOL
+    assert _evaluate(manager, now=5000, outdoor_temperature=32.0, reported_mode=MODE_COOL).mode == MODE_COOL
     assert _evaluate(manager, now=5802, outdoor_temperature=32.0).mode == MODE_COOL
 
 
-def test_evaporative_rest_does_not_use_warmer_fan_air():
+def test_continuing_evaporative_cooling_does_not_substitute_warmer_fan_air():
     manager = WholeHousePlantManager(
         WholeHousePlantConfig(
             "climate.plant",
@@ -207,9 +199,7 @@ def test_evaporative_rest_does_not_use_warmer_fan_air():
             minimum_outdoor_cooling_temp=28.0,
             forecast_precool_enabled=True,
             forecast_precool_high_temperature=32.0,
-            maximum_cooling_run_minutes=30,
             minimum_cooling_run_minutes=20,
-            cooling_rest_minutes=20,
         )
     )
     conditions = dict(
@@ -219,9 +209,8 @@ def test_evaporative_rest_does_not_use_warmer_fan_air():
         forecast_peak_hours_away=2.0,
     )
     assert _evaluate(manager, now=1000, **conditions).mode == MODE_COOL
-    rested = _evaluate(manager, now=2801, reported_mode=MODE_COOL, **conditions)
-    assert rested.mode == MODE_OFF
-    assert rested.reason == "evaporative run limit; resting"
+    continued = _evaluate(manager, now=2801, reported_mode=MODE_COOL, **conditions)
+    assert continued.mode == MODE_COOL
 
 
 def test_hot_dry_air_uses_wet_bulb_advantage():
@@ -244,18 +233,14 @@ def test_heating_interlock_blocks_cooling():
 
 
 def test_manual_fresh_air_selects_fan_only():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.magiqtouch_zone_1", operating_mode="fan_only")
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.magiqtouch_zone_1", operating_mode="fan_only"))
     plan = _evaluate(manager, indoor_temperature=22.0)
     assert plan.mode == MODE_VENTILATE
     assert plan.reason == "fresh air selected"
 
 
 def test_manual_cooling_still_obeys_evaporative_lockout():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.magiqtouch_zone_1", operating_mode="cool")
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.magiqtouch_zone_1", operating_mode="cool"))
     plan = _evaluate(manager, outdoor_humidity=95.0)
     assert plan.mode == MODE_OFF
     assert plan.reason == "outdoor humidity too high for evaporative cooling"
@@ -338,9 +323,7 @@ def test_maximum_runtime_stops_plant():
 
 
 def test_cooling_holds_for_minimum_run_then_stops_at_target():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.plant", minimum_cooling_run_minutes=30)
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", minimum_cooling_run_minutes=30))
     started = _evaluate(manager, outdoor_temperature=25.0, now=1000)
     held = _evaluate(manager, indoor_temperature=24.0, outdoor_temperature=25.0, reported_mode=MODE_COOL, now=1600)
     stopped = _evaluate(manager, indoor_temperature=24.0, outdoor_temperature=25.0, reported_mode=MODE_COOL, now=2801)
@@ -351,9 +334,7 @@ def test_cooling_holds_for_minimum_run_then_stops_at_target():
 
 
 def test_fresh_air_holds_for_minimum_run():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.plant", minimum_ventilation_run_minutes=30)
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", minimum_ventilation_run_minutes=30))
     _evaluate(manager, indoor_temperature=22.0, ventilation_requested=True, now=1000)
     held = _evaluate(manager, indoor_temperature=22.0, reported_mode=MODE_VENTILATE, now=1600)
     assert held.mode == MODE_VENTILATE
@@ -397,18 +378,14 @@ def test_fresh_air_fan_scales_only_when_outdoor_air_can_cool():
 
 
 def test_safety_gate_overrides_minimum_run():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.plant", minimum_cooling_run_minutes=30)
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", minimum_cooling_run_minutes=30))
     _evaluate(manager, outdoor_temperature=25.0, now=1000)
     plan = _evaluate(manager, reported_mode=MODE_COOL, home_occupied=False, now=1100)
     assert plan.mode == MODE_OFF
 
 
 def test_evaporative_cooling_can_require_an_exhaust_path():
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.plant", require_exhaust_ready=True)
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", require_exhaust_ready=True))
     blocked = _evaluate(manager, exhaust_ready=False)
     assert blocked.mode == MODE_OFF
     assert blocked.reason == "open an exhaust path"
@@ -424,9 +401,7 @@ def test_outdoor_air_quality_lockout_stops_cooling_and_fan():
     assert cooling.mode == MODE_OFF
     assert cooling.reason == "outdoor air quality lockout"
 
-    manager = WholeHousePlantManager(
-        WholeHousePlantConfig("climate.plant", operating_mode=MODE_VENTILATE)
-    )
+    manager = WholeHousePlantManager(WholeHousePlantConfig("climate.plant", operating_mode=MODE_VENTILATE))
     fan = _evaluate(manager, outdoor_air_safe=False)
     assert fan.mode == MODE_OFF
     assert fan.reason == "outdoor air quality lockout"

@@ -54,8 +54,11 @@ class WholeHousePlantConfig:
     evaporative_humidity_resume_delta: float = 5.0
     evaporative_min_indoor_outdoor_delta: float = 1.0
     minimum_cooling_run_minutes: int = 30
-    maximum_cooling_run_minutes: int = 0
-    cooling_rest_minutes: int = 20
+    hot_room_boost_enabled: bool = False
+    hot_room_boost_start_delta: float = 1.5
+    hot_room_boost_stop_delta: float = 0.5
+    hot_room_boost_min_fan_speed: int = 7
+    hot_room_boost_house_floor_delta: float = 1.0
     minimum_ventilation_run_minutes: int = 30
     cooling_fan_min_speed: int = 4
     cooling_fan_max_speed: int = 10
@@ -77,7 +80,7 @@ class WholeHousePlantState:
     mode_since: float | None = None
     mismatch_since: float | None = None
     commanded_fan_speed: int | None = None
-    cooling_rest_until: float | None = None
+    hot_room_boost_active: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +96,7 @@ class WholeHousePlantPlan:
     fresh_air_suitable: bool
     fan_speed: int | None
     fan_speed_changed: bool
+    hot_room_boost_active: bool = False
 
 
 class WholeHousePlantManager:
@@ -122,10 +126,25 @@ class WholeHousePlantManager:
         mpc_cooling_active: bool = False,
         forecast_high_temperature: float | None = None,
         forecast_peak_hours_away: float | None = None,
+        hot_room_temperature: float | None = None,
         now: float | None = None,
     ) -> WholeHousePlantPlan:
         """Return the next safe operating mode."""
         timestamp = monotonic() if now is None else now
+        boost_delta = (
+            self.config.hot_room_boost_stop_delta
+            if self.state.hot_room_boost_active
+            else self.config.hot_room_boost_start_delta
+        )
+        self.state.hot_room_boost_active = bool(
+            self.config.hot_room_boost_enabled
+            and self.config.operating_mode == "auto"
+            and hot_room_temperature is not None
+            and indoor_temperature is not None
+            and indoor_temperature >= self.config.cooling_target - self.config.hot_room_boost_house_floor_delta
+            and hot_room_temperature > self.config.cooling_target + boost_delta
+        )
+        hot_room_boost = self.state.hot_room_boost_active
         fault = self._feedback_fault(timestamp, reported_mode, feedback_available, feedback_age_seconds)
         occupied_eligible = (not self.config.require_home_presence or home_occupied) and (
             not self.config.require_occupancy or area_occupied
@@ -138,11 +157,7 @@ class WholeHousePlantManager:
             outdoor_humidity,
         )
         ventilation_allowed = (
-            occupied_eligible
-            and exhaust_eligible
-            and outdoor_air_safe
-            and feedback_available
-            and not fault
+            occupied_eligible and exhaust_eligible and outdoor_air_safe and feedback_available and not fault
         )
         fresh_air_suitable = self._fresh_air_suitable(
             indoor_temperature,
@@ -166,30 +181,21 @@ class WholeHousePlantManager:
         precool_allowed = False
         if forecast_precool:
             precool_allowed, _ = self._cooling_allowed(
-                indoor_temperature, indoor_humidity, outdoor_temperature, outdoor_humidity,
+                indoor_temperature,
+                indoor_humidity,
+                outdoor_temperature,
+                outdoor_humidity,
                 allow_below_minimum=True,
             )
         effective_cooling_allowed = cooling_allowed or precool_allowed
-        cooling_rest_active = (
-            self.state.cooling_rest_until is not None
-            and timestamp < self.state.cooling_rest_until
-        )
-        rest_fan_suitable = (
+        # A hot-room boost must not substitute warmer uncooled air for water
+        # cooling. Keep the ordinary fresh-air policy for non-boost operation.
+        boost_fresh_air_suitable = bool(
             fresh_air_suitable
             and indoor_temperature is not None
             and outdoor_temperature is not None
             and outdoor_temperature < indoor_temperature
         )
-        cooling_run_expired = (
-            self.config.operating_mode == "auto"
-            and self.config.maximum_cooling_run_minutes > 0
-            and self.state.commanded_mode == MODE_COOL
-            and self.state.mode_since is not None
-            and timestamp - self.state.mode_since >= self.config.maximum_cooling_run_minutes * 60
-        )
-        if cooling_run_expired:
-            self.state.cooling_rest_until = timestamp + self.config.cooling_rest_minutes * 60
-            cooling_rest_active = True
 
         desired = MODE_OFF
         reason = "idle"
@@ -208,14 +214,8 @@ class WholeHousePlantManager:
             reason = fault
         elif self.config.operating_mode == MODE_OFF:
             reason = "manually off"
-        elif cooling_run_expired:
-            if rest_fan_suitable:
-                desired = MODE_VENTILATE
-                reason = "evaporative run limit; fresh air preferred"
-            else:
-                reason = "evaporative run limit; resting"
         elif self._minimum_run_active(timestamp, effective_cooling_allowed) and not (
-            self.state.commanded_mode == MODE_COOL and cooling_rest_active
+            hot_room_boost and self.state.commanded_mode == MODE_VENTILATE and not boost_fresh_air_suitable
         ):
             desired = self.state.commanded_mode
             reason = f"minimum {self._mode_name(desired)} run"
@@ -243,12 +243,15 @@ class WholeHousePlantManager:
                 if self.config.fresh_air_min_indoor_temperature is None
                 else indoor_temperature > self.config.fresh_air_min_indoor_temperature
             )
-            if cooling_rest_active:
-                if rest_fan_suitable and (fresh_air_demand or cooling_demand):
+            if hot_room_boost:
+                if boost_fresh_air_suitable:
                     desired = MODE_VENTILATE
-                    reason = "evaporative rest; fresh air preferred"
+                    reason = "upstairs hot-room boost; fresh air preferred"
+                elif effective_cooling_allowed:
+                    desired = MODE_COOL
+                    reason = "upstairs hot-room boost"
                 else:
-                    reason = "evaporative rest"
+                    reason = cooling_reason
             elif precool_allowed:
                 desired = MODE_COOL
                 reason = "forecast pre-cooling before hot peak"
@@ -285,6 +288,8 @@ class WholeHousePlantManager:
             )
             else indoor_temperature
         )
+        if hot_room_boost and hot_room_temperature is not None:
+            fan_temperature = max(fan_temperature or hot_room_temperature, hot_room_temperature)
         fan_speed = self._fan_speed(
             desired,
             fan_temperature,
@@ -294,6 +299,13 @@ class WholeHousePlantManager:
                 and outdoor_temperature < indoor_temperature
             ),
         )
+        if hot_room_boost and fan_speed is not None:
+            if "hot-room boost" not in reason:
+                reason += "; upstairs hot-room boost"
+            fan_speed = min(
+                self.config.cooling_fan_max_speed,
+                max(fan_speed, self.config.hot_room_boost_min_fan_speed),
+            )
         transition = desired != self.state.commanded_mode
         fan_speed_changed = desired != MODE_OFF and fan_speed != self.state.commanded_fan_speed
         if transition:
@@ -313,6 +325,7 @@ class WholeHousePlantManager:
             fresh_air_suitable=fresh_air_suitable,
             fan_speed=fan_speed,
             fan_speed_changed=fan_speed_changed,
+            hot_room_boost_active=hot_room_boost and desired != MODE_OFF,
         )
 
     def _fresh_air_suitable(
@@ -356,9 +369,7 @@ class WholeHousePlantManager:
         """Remember a fan command only after Home Assistant accepts it."""
         self.state.commanded_fan_speed = speed
 
-    def _fan_speed(
-        self, mode: str, indoor_temperature: float | None, *, outdoor_cooler: bool
-    ) -> int | None:
+    def _fan_speed(self, mode: str, indoor_temperature: float | None, *, outdoor_cooler: bool) -> int | None:
         """Choose a MagIQtouch manual fan level from 1 to 10."""
         if mode == MODE_VENTILATE:
             low = min(10, max(1, self.config.ventilation_fan_speed))

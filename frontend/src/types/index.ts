@@ -180,8 +180,13 @@ export interface WholeHousePlant {
   cooling_fan_max_speed: number;
   ventilation_fan_speed: number;
   max_continuous_runtime_minutes: number;
-  maximum_cooling_run_minutes: number;
-  cooling_rest_minutes: number;
+  hot_room_boost_enabled: boolean;
+  hot_room_temperature_sensors: string[];
+  hot_room_boost_start_delta: number;
+  hot_room_boost_stop_delta: number;
+  hot_room_boost_min_fan_speed: number;
+  hot_room_boost_house_floor_delta: number;
+  hot_room_sensor_max_age_minutes: number;
   feedback_timeout_seconds: number;
   stale_after_seconds: number;
   require_home_presence: boolean;
@@ -207,6 +212,9 @@ export interface WholeHousePlant {
     current_temperature?: number | null;
     current_humidity?: number | null;
     target_temperature?: number | null;
+    hot_room_boost_active?: boolean;
+    hot_room_temperature?: number | null;
+    hot_room_sensor?: string | null;
     forecast_high_temperature?: number | null;
     outdoor_aqi?: number | null;
     outdoor_air_safe?: boolean;

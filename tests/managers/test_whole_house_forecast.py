@@ -18,18 +18,18 @@ from custom_components.roommind_eklabs.managers.whole_house_plant_manager import
 
 
 def _forecast(fresh_air_rate: float | None):
-    manager = WholeHousePlantManager(WholeHousePlantConfig(
-        entity_id="climate.cooler",
-        cooling_target=23.0,
-        fresh_air_max_outdoor_temperature=28.0,
-        minimum_outdoor_cooling_temp=18.0,
-        maximum_cooling_run_minutes=10,
-        cooling_rest_minutes=20,
-        minimum_cooling_run_minutes=0,
-        minimum_ventilation_run_minutes=0,
-        require_home_presence=False,
-        require_occupancy=False,
-    ))
+    manager = WholeHousePlantManager(
+        WholeHousePlantConfig(
+            entity_id="climate.cooler",
+            cooling_target=23.0,
+            fresh_air_max_outdoor_temperature=28.0,
+            minimum_outdoor_cooling_temp=18.0,
+            minimum_cooling_run_minutes=0,
+            minimum_ventilation_run_minutes=0,
+            require_home_presence=False,
+            require_occupancy=False,
+        )
+    )
     manager.state.commanded_mode = MODE_COOL
     manager.state.mode_since = 0.0
     plan = WholeHousePlantPlan(MODE_COOL, False, "cooling", None, True, True, True, 10, False)
@@ -58,7 +58,7 @@ def _forecast(fresh_air_rate: float | None):
     ), manager
 
 
-def test_forecast_follows_cooling_run_limit_into_fresh_air():
+def test_forecast_uses_fresh_air_when_it_can_satisfy_demand():
     result, manager = _forecast(0.5)
     assert result.temperature is not None
     assert result.temperature < 26.0
@@ -130,14 +130,16 @@ def test_hourly_forecast_interpolates_from_live_outdoor_reading():
 
 def test_forecast_warming_can_switch_fresh_air_to_evaporative():
     now = datetime(2026, 10, 22, tzinfo=timezone.utc)
-    manager = WholeHousePlantManager(WholeHousePlantConfig(
-        entity_id="climate.cooler",
-        cooling_target=23.0,
-        fresh_air_max_outdoor_temperature=28.0,
-        minimum_ventilation_run_minutes=0,
-        require_home_presence=False,
-        require_occupancy=False,
-    ))
+    manager = WholeHousePlantManager(
+        WholeHousePlantConfig(
+            entity_id="climate.cooler",
+            cooling_target=23.0,
+            fresh_air_max_outdoor_temperature=28.0,
+            minimum_ventilation_run_minutes=0,
+            require_home_presence=False,
+            require_occupancy=False,
+        )
+    )
     manager.state.commanded_mode = MODE_VENTILATE
     manager.state.mode_since = 0.0
     plan = WholeHousePlantPlan(MODE_VENTILATE, False, "fresh air", None, True, True, True, 8, False)

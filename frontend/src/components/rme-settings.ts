@@ -107,8 +107,13 @@ export class RsSettings extends LitElement {
     cooling_fan_max_speed: 10,
     ventilation_fan_speed: 4,
     max_continuous_runtime_minutes: 240,
-    maximum_cooling_run_minutes: 0,
-    cooling_rest_minutes: 20,
+    hot_room_boost_enabled: false,
+    hot_room_temperature_sensors: [],
+    hot_room_boost_start_delta: 1.5,
+    hot_room_boost_stop_delta: 0.5,
+    hot_room_boost_min_fan_speed: 7,
+    hot_room_boost_house_floor_delta: 1,
+    hot_room_sensor_max_age_minutes: 15,
     feedback_timeout_seconds: 300,
     stale_after_seconds: 180,
     require_home_presence: true,
@@ -588,6 +593,7 @@ export class RsSettings extends LitElement {
     void live;
     return {
       ...stored,
+      hot_room_temperature_sensors: [...new Set(stored.hot_room_temperature_sensors ?? [])],
       ventilation_request_entities: [...new Set(stored.ventilation_request_entities ?? [])],
       exhaust_ready_entities: [...new Set(stored.exhaust_ready_entities ?? [])],
       outdoor_air_lockout_entities: [...new Set(stored.outdoor_air_lockout_entities ?? [])],

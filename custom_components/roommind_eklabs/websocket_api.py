@@ -790,9 +790,7 @@ async def websocket_get_settings(
         vol.Optional("whole_house_plant"): {
             vol.Optional("enabled", default=False): bool,
             vol.Optional("entity_id", default=""): str,
-            vol.Optional("operating_mode", default="auto"): vol.In(
-                ["auto", "off", "cool", "fan_only"]
-            ),
+            vol.Optional("operating_mode", default="auto"): vol.In(["auto", "off", "cool", "fan_only"]),
             vol.Optional("mpc_enabled", default=True): bool,
             vol.Optional("cooling_target", default=24.0): vol.All(vol.Coerce(float), vol.Range(min=16, max=35)),
             vol.Optional("cooling_start_delta", default=0.5): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5)),
@@ -804,16 +802,12 @@ async def websocket_get_settings(
                 vol.Coerce(float), vol.Range(min=10, max=100)
             ),
             vol.Optional("fresh_air_requires_cooler_outdoor", default=True): bool,
-            vol.Optional("fresh_air_min_indoor_temperature"): vol.All(
-                vol.Coerce(float), vol.Range(min=16, max=35)
-            ),
+            vol.Optional("fresh_air_min_indoor_temperature"): vol.All(vol.Coerce(float), vol.Range(min=16, max=35)),
             vol.Optional("forecast_precool_enabled", default=False): bool,
             vol.Optional("forecast_precool_high_temperature", default=32.0): vol.All(
                 vol.Coerce(float), vol.Range(min=25, max=45)
             ),
-            vol.Optional("forecast_precool_lead_hours", default=6): vol.All(
-                vol.Coerce(int), vol.Range(min=1, max=12)
-            ),
+            vol.Optional("forecast_precool_lead_hours", default=6): vol.All(vol.Coerce(int), vol.Range(min=1, max=12)),
             vol.Optional("minimum_outdoor_cooling_temp", default=18.0): vol.All(
                 vol.Coerce(float), vol.Range(min=0, max=40)
             ),
@@ -832,14 +826,24 @@ async def websocket_get_settings(
             vol.Optional("minimum_cooling_run_minutes", default=30): vol.All(
                 vol.Coerce(int), vol.Range(min=0, max=120)
             ),
-            vol.Optional("maximum_cooling_run_minutes", default=0): vol.All(
-                vol.Coerce(int), vol.Range(min=0, max=720)
-            ),
-            vol.Optional("cooling_rest_minutes", default=20): vol.All(
-                vol.Coerce(int), vol.Range(min=5, max=120)
-            ),
+            # Accept legacy clients' fields, but never use them for control.
+            vol.Optional("maximum_cooling_run_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=720)),
+            vol.Optional("cooling_rest_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=120)),
             vol.Optional("minimum_ventilation_run_minutes", default=30): vol.All(
                 vol.Coerce(int), vol.Range(min=0, max=120)
+            ),
+            vol.Optional("hot_room_boost_enabled", default=False): bool,
+            vol.Optional("hot_room_temperature_sensors", default=[]): [str],
+            vol.Optional("hot_room_boost_start_delta", default=1.5): vol.All(
+                vol.Coerce(float), vol.Range(min=0.5, max=5)
+            ),
+            vol.Optional("hot_room_boost_stop_delta", default=0.5): vol.All(vol.Coerce(float), vol.Range(min=0, max=4)),
+            vol.Optional("hot_room_boost_min_fan_speed", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
+            vol.Optional("hot_room_boost_house_floor_delta", default=1.0): vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=3)
+            ),
+            vol.Optional("hot_room_sensor_max_age_minutes", default=15): vol.All(
+                vol.Coerce(int), vol.Range(min=1, max=120)
             ),
             vol.Optional("cooling_fan_min_speed", default=4): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
             vol.Optional("cooling_fan_max_speed", default=10): vol.All(vol.Coerce(int), vol.Range(min=1, max=10)),
@@ -847,7 +851,9 @@ async def websocket_get_settings(
             vol.Optional("max_continuous_runtime_minutes", default=240): vol.All(
                 vol.Coerce(int), vol.Range(min=15, max=720)
             ),
-            vol.Optional("feedback_timeout_seconds", default=300): vol.All(vol.Coerce(int), vol.Range(min=30, max=1800)),
+            vol.Optional("feedback_timeout_seconds", default=300): vol.All(
+                vol.Coerce(int), vol.Range(min=30, max=1800)
+            ),
             vol.Optional("stale_after_seconds", default=180): vol.All(vol.Coerce(int), vol.Range(min=60, max=1800)),
             vol.Optional("require_home_presence", default=True): bool,
             vol.Optional("require_occupancy", default=True): bool,
@@ -874,9 +880,7 @@ async def websocket_get_settings(
                 str: vol.All(vol.Coerce(float), vol.Range(min=-20, max=20))
             },
             vol.Optional("humidity_sensors", default=[]): [str],
-            vol.Optional("humidity_offsets", default={}): {
-                str: vol.All(vol.Coerce(float), vol.Range(min=-50, max=50))
-            },
+            vol.Optional("humidity_offsets", default={}): {str: vol.All(vol.Coerce(float), vol.Range(min=-50, max=50))},
             vol.Optional("home_presence_entities", default=[]): [str],
             vol.Optional("occupancy_entities", default=[]): [str],
             vol.Optional("media_player_entities", default=[]): [str],
@@ -1061,14 +1065,18 @@ async def websocket_save_settings(
                 "Cooling minimum fan speed cannot exceed maximum fan speed",
             )
             return
-        maximum = plant.get("maximum_cooling_run_minutes", 0)
-        if maximum and maximum < plant.get("minimum_cooling_run_minutes", 30):
+        if plant.get("hot_room_boost_stop_delta", 0.5) >= plant.get("hot_room_boost_start_delta", 1.5):
             connection.send_error(
                 msg["id"],
-                "invalid_whole_house_plant_run_range",
-                "Maximum evaporative run cannot be shorter than the minimum run",
+                "invalid_hot_room_boost_hysteresis",
+                "Hot-room boost stop margin must be below its start margin",
             )
             return
+        if any(not eid.startswith("sensor.") for eid in plant.get("hot_room_temperature_sensors", [])):
+            connection.send_error(msg["id"], "invalid_hot_room_sensor", "Choose temperature sensor entities")
+            return
+        plant.pop("maximum_cooling_run_minutes", None)
+        plant.pop("cooling_rest_minutes", None)
 
     settings = await store.async_save_settings(changes)
     if shared_sources is not None:

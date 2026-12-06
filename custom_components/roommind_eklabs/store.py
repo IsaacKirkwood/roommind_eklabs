@@ -78,6 +78,17 @@ def _migrate_room(room: dict) -> dict:
 _ORPHAN_SETTINGS_KEYS = ("heating_threshold", "cooling_threshold")
 
 
+def _remove_timed_evaporative_rest(settings: dict) -> bool:
+    """Retire the old run/rest policy without changing humidity protections."""
+    plant = settings.get("whole_house_plant") or {}
+    removed = False
+    for key in ("maximum_cooling_run_minutes", "cooling_rest_minutes"):
+        if key in plant:
+            del plant[key]
+            removed = True
+    return removed
+
+
 class RoomMindStore:
     """Manage room configuration storage for RoomMind."""
 
@@ -117,7 +128,8 @@ class RoomMindStore:
                 _migrate_override_fields(room)
                 override_migrated += 1
         orphan_settings_removed = [k for k in _ORPHAN_SETTINGS_KEYS if self._settings.pop(k, None) is not None]
-        if device_migrated or hp_migrated or override_migrated or orphan_settings_removed:
+        timed_rest_removed = _remove_timed_evaporative_rest(self._settings)
+        if device_migrated or hp_migrated or override_migrated or orphan_settings_removed or timed_rest_removed:
             await self._async_save()
         if device_migrated:
             _LOGGER.info("Migrated %d room(s) to unified device model", device_migrated)
@@ -157,6 +169,7 @@ class RoomMindStore:
     async def async_save_settings(self, changes: dict) -> dict:
         """Merge changes into global settings and persist."""
         self._settings.update(changes)
+        _remove_timed_evaporative_rest(self._settings)
         await self._async_save()
         return dict(self._settings)
 

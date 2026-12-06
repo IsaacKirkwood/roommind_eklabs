@@ -47,8 +47,12 @@ class FreshAirEffect:
         q_solar: float = 0.0,
     ) -> None:
         if (
-            mode != MODE_VENTILATE or indoor is None or outdoor is None
-            or fan_speed is None or not 1 <= fan_speed <= 10 or outdoor >= indoor - 1.0
+            mode != MODE_VENTILATE
+            or indoor is None
+            or outdoor is None
+            or fan_speed is None
+            or not 1 <= fan_speed <= 10
+            or outdoor >= indoor - 1.0
         ):
             self._samples.clear()
             return
@@ -149,12 +153,15 @@ def predict_whole_house_operation(
     forecast_now: datetime,
     now: float,
     q_solar: float = 0.0,
+    hot_room_temperature: float | None = None,
 ) -> WholeHouseForecast:
     """Simulate RoomMind decisions using the available hourly weather forecast."""
     if indoor_temperature is None or outdoor_temperature is None or not idle_ready:
         return WholeHouseForecast(None, ())
     simulated = deepcopy(manager)
     temperature = indoor_temperature
+    # Approximate the hot-room excess without training the house model on it.
+    hot_room_excess = max(0.0, hot_room_temperature - indoor_temperature) if hot_room_temperature is not None else None
     plan = initial_plan
     modes: list[str] = []
     weather_used = False
@@ -204,10 +211,10 @@ def predict_whole_house_operation(
                 mpc_cooling_active=cooling_ready,
                 forecast_high_temperature=forecast_high_temperature,
                 forecast_peak_hours_away=(
-                    max(0.0, forecast_peak_hours_away - elapsed_hours)
-                    if forecast_peak_hours_away is not None else None
+                    max(0.0, forecast_peak_hours_away - elapsed_hours) if forecast_peak_hours_away is not None else None
                 ),
                 now=now + step * STEP_MINUTES * 60,
+                hot_room_temperature=(temperature + hot_room_excess if hot_room_excess is not None else None),
             )
         modes.append(plan.mode)
         if plan.mode == MODE_COOL:
