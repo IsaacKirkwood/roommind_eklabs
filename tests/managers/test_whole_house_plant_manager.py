@@ -195,6 +195,58 @@ def test_forecast_precool_uses_wet_bulb_before_fan_changeover():
     assert humid.mode == MODE_OFF
 
 
+def test_forecast_precool_starts_below_target_on_both_sides_of_outdoor_changeover():
+    config = WholeHousePlantConfig(
+        "climate.plant",
+        cooling_target=25.0,
+        minimum_outdoor_cooling_temp=28.0,
+        forecast_precool_enabled=True,
+        forecast_precool_high_temperature=32.0,
+        forecast_precool_lead_hours=6,
+    )
+    conditions = dict(
+        indoor_temperature=22.2,
+        indoor_humidity=57.0,
+        outdoor_humidity=43.0,
+        forecast_high_temperature=36.5,
+        forecast_peak_hours_away=5.8,
+    )
+    for outdoor_temperature in (27.0, 28.0, 29.0):
+        plan = _evaluate(WholeHousePlantManager(config), outdoor_temperature=outdoor_temperature, **conditions)
+        assert plan.mode == MODE_COOL
+        assert plan.reason == "forecast pre-cooling before hot peak"
+
+
+def test_forecast_precool_still_requires_an_eligible_forecast_and_conditions():
+    config = WholeHousePlantConfig(
+        "climate.plant",
+        cooling_target=25.0,
+        minimum_outdoor_cooling_temp=28.0,
+        forecast_precool_enabled=True,
+        forecast_precool_high_temperature=32.0,
+        forecast_precool_lead_hours=6,
+        evaporative_max_indoor_humidity=60.0,
+    )
+    conditions = dict(
+        indoor_temperature=22.2,
+        indoor_humidity=57.0,
+        outdoor_temperature=28.0,
+        outdoor_humidity=43.0,
+        forecast_high_temperature=36.5,
+        forecast_peak_hours_away=5.8,
+    )
+    for blocked in (
+        {"forecast_high_temperature": None},
+        {"forecast_high_temperature": 31.9},
+        {"forecast_peak_hours_away": 6.1},
+        {"indoor_humidity": 60.0},
+        {"outdoor_humidity": 65.0},
+        {"heating_active": True},
+    ):
+        plan = _evaluate(WholeHousePlantManager(config), **(conditions | blocked))
+        assert plan.mode == MODE_OFF
+
+
 def test_evaporative_cooling_continues_past_old_ninety_minute_limit():
     manager = WholeHousePlantManager(
         WholeHousePlantConfig(

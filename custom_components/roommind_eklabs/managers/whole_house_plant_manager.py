@@ -193,9 +193,7 @@ class WholeHousePlantManager:
             and 0 <= forecast_peak_hours_away <= self.config.forecast_precool_lead_hours
             and indoor_temperature is not None
             and outdoor_temperature is not None
-            and indoor_temperature >= self.config.cooling_target - 0.5
             and outdoor_temperature >= indoor_temperature - 0.5
-            and outdoor_temperature < self.config.minimum_outdoor_cooling_temp
         )
         precool_allowed = False
         if forecast_precool:
