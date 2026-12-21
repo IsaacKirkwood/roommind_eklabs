@@ -144,6 +144,29 @@ def test_configured_fresh_air_threshold_allows_warmer_outdoor_air():
     assert plan.mode == MODE_COOL
 
 
+def test_hot_forecast_waives_home_presence_for_cooling_and_fan():
+    config = WholeHousePlantConfig("climate.plant", require_occupancy=False)
+    for outdoor_temperature, mode in ((21.9, MODE_VENTILATE), (25.0, MODE_COOL)):
+        for peak, expected in ((None, MODE_OFF), (32.0, MODE_OFF), (32.1, mode)):
+            plan = _evaluate(
+                WholeHousePlantManager(config),
+                home_occupied=False,
+                area_occupied=False,
+                outdoor_temperature=outdoor_temperature,
+                forecast_high_temperature=peak,
+            )
+            assert plan.mode == expected
+
+    plan = _evaluate(
+        WholeHousePlantManager(WholeHousePlantConfig("climate.plant", require_occupancy=True)),
+        home_occupied=False,
+        area_occupied=False,
+        forecast_high_temperature=35.0,
+    )
+    assert plan.mode == MODE_OFF
+    assert plan.reason == "occupancy gate clear"
+
+
 def test_forecast_precool_uses_wet_bulb_before_fan_changeover():
     config = WholeHousePlantConfig(
         "climate.plant",

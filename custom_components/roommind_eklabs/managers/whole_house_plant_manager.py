@@ -165,7 +165,8 @@ class WholeHousePlantManager:
             fault = None
         else:
             fault = self._feedback_fault(timestamp, reported_mode, feedback_available, feedback_age_seconds)
-        occupied_eligible = (not self.config.require_home_presence or home_occupied) and (
+        hot_day = forecast_high_temperature is not None and forecast_high_temperature > 32.0
+        occupied_eligible = (not self.config.require_home_presence or home_occupied or hot_day) and (
             not self.config.require_occupancy or area_occupied
         )
         exhaust_eligible = not self.config.require_exhaust_ready or exhaust_ready
