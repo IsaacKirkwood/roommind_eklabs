@@ -175,6 +175,7 @@ class WholeHousePlantManager:
             indoor_humidity,
             outdoor_temperature,
             outdoor_humidity,
+            allow_below_minimum=hot_room_boost,
         )
         ventilation_allowed = (
             occupied_eligible and exhaust_eligible and outdoor_air_safe and feedback_available and not fault
@@ -197,7 +198,7 @@ class WholeHousePlantManager:
             and outdoor_temperature >= indoor_temperature - 0.5
         )
         precool_allowed = False
-        if forecast_precool:
+        if forecast_precool and not hot_room_boost:
             precool_allowed, _ = self._cooling_allowed(
                 indoor_temperature,
                 indoor_humidity,
@@ -206,14 +207,16 @@ class WholeHousePlantManager:
                 allow_below_minimum=True,
             )
         effective_cooling_allowed = cooling_allowed or precool_allowed
-        # A hot-room boost must not substitute warmer uncooled air for water
-        # cooling. Keep the ordinary fresh-air policy for non-boost operation.
-        boost_fresh_air_suitable = bool(
-            fresh_air_suitable
-            and indoor_temperature is not None
-            and outdoor_temperature is not None
-            and outdoor_temperature < indoor_temperature
-        )
+        # Boost can cool a hot room even when the rest of the house is cooler.
+        if hot_room_boost:
+            fresh_air_suitable = (
+                ventilation_allowed
+                and outdoor_temperature is not None
+                and hot_room_temperature is not None
+                and outdoor_temperature < hot_room_temperature
+                and outdoor_humidity is not None
+                and outdoor_humidity <= self.config.fresh_air_max_outdoor_humidity
+            )
 
         desired = MODE_OFF
         reason = "idle"
@@ -247,7 +250,7 @@ class WholeHousePlantManager:
                 or not self.state.ventilation_for_cooling
                 or (fresh_air_suitable and indoor_temperature is not None and indoor_temperature > ventilation_floor)
             )
-            and not (hot_room_boost and self.state.commanded_mode == MODE_VENTILATE and not boost_fresh_air_suitable)
+            and not (hot_room_boost and self.state.commanded_mode == MODE_VENTILATE and not fresh_air_suitable)
         ):
             desired = self.state.commanded_mode
             reason = f"minimum {self._mode_name(desired)} run"
@@ -276,7 +279,7 @@ class WholeHousePlantManager:
                 else indoor_temperature > self.config.fresh_air_min_indoor_temperature
             )
             if hot_room_boost:
-                if boost_fresh_air_suitable:
+                if fresh_air_suitable:
                     desired = MODE_VENTILATE
                     reason = "upstairs hot-room boost; fresh air preferred"
                 elif effective_cooling_allowed:

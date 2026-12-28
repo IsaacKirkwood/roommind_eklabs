@@ -80,11 +80,11 @@ def test_boost_prefers_genuinely_cooler_fresh_air():
     assert plan.fan_speed >= 7
 
 
-def test_boost_does_not_hold_warm_fresh_air_through_minimum_run():
+def test_boost_ends_minimum_run_when_air_cannot_cool_hot_room():
     manager = _manager(fresh_air_requires_cooler_outdoor=False, fresh_air_max_outdoor_temperature=28.0)
     manager.state.commanded_mode = MODE_VENTILATE
     manager.state.mode_since = 999
-    plan = _plan(manager, outdoor_temperature=27.0, reported_mode=MODE_VENTILATE)
+    plan = _plan(manager, outdoor_temperature=28.0, reported_mode=MODE_VENTILATE)
     assert plan.mode == MODE_COOL
 
 
@@ -123,3 +123,23 @@ def test_boost_does_not_remove_evaporative_advantage_guard():
     plan = _plan(_manager(evaporative_min_indoor_outdoor_delta=15.0))
     assert plan.mode == MODE_OFF
     assert plan.reason == "insufficient evaporative cooling advantage"
+
+
+@pytest.mark.parametrize("outside", [27.7, 28.0, 29.0])
+def test_boost_uses_air_cooler_than_hot_room_above_normal_limits(outside):
+    manager = _manager(fresh_air_requires_cooler_outdoor=True, fresh_air_max_outdoor_temperature=28.0)
+    plan = _plan(manager, hot_room_temperature=30.0, outdoor_temperature=outside)
+    assert plan.mode == MODE_VENTILATE
+    assert plan.fresh_air_suitable
+    assert plan.fan_speed >= 7
+
+
+def test_boost_waives_evaporative_minimum_only_until_boost_ends():
+    manager = _manager(minimum_outdoor_cooling_temp=28.0, fresh_air_max_outdoor_temperature=24.0)
+    plan = _plan(manager, outdoor_temperature=27.7, hot_room_temperature=27.0)
+    assert plan.mode == MODE_COOL
+    assert plan.cooling_allowed
+    plan = _plan(manager, outdoor_temperature=27.7, hot_room_temperature=25.5, indoor_temperature=26.0,
+                 reported_mode=MODE_COOL, now=1010)
+    assert plan.mode == MODE_OFF
+    assert not plan.cooling_allowed
